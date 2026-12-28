@@ -10,10 +10,7 @@ from fastapi import FastAPI
 
 from uwork_kernel.api.capabilities import build_enable_disable_router
 from uwork_kernel.api.connector_secrets import build_connector_secrets_router
-from uwork_kernel.api.custom import (
-    _default_org_policy_fetch,
-    build_custom_router,
-)
+from uwork_kernel.api.custom import build_custom_router
 from uwork_kernel.api.expert import build_experts_router
 from uwork_kernel.api.installer import build_installer_router
 from uwork_kernel.api.local_data import build_local_data_router
@@ -70,7 +67,7 @@ def register_capability_routers(
             # 与市场安装同编排：安装前对账（§3.7）＋本机状态表＋账号级变更锁
             before_install=lambda: _reconcile_before_install(data_root, account_dir),
         ),
-        org_policy_fetch=_default_org_policy_fetch(server_url), signing_secret=secret,
+        signing_secret=secret,
         state=assembly_input.state, mutation_lock=mutation_lock))
     expert_sync = ExpertSync(account_dir, data_root=data_root,
                              platform_public_key=platform_public_key)

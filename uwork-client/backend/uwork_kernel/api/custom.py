@@ -11,17 +11,15 @@ from __future__ import annotations
 import asyncio
 from typing import NoReturn
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
 from uwork_kernel.capability.custom import (
     CAPABILITY_CONFIRM_REQUIRED,
     CAPABILITY_CUSTOM_INVALID,
     CAPABILITY_CUSTOM_SCAN_REJECTED,
-    CAPABILITY_POLICY_DENIED,
     CustomCapabilityError,
     CustomCapabilityManager,
-    OrgPolicyFetch,
 )
 from uwork_kernel.capability.staging import scan_import_archive, validated_import_path
 from uwork_kernel.capability.state import CapabilityStateStore
@@ -30,33 +28,6 @@ from uwork_kernel.installer.core import (
     CapabilityInstaller,
 )
 from uwork_kernel.installer.guard import CAPABILITY_MANIFEST_INVALID
-from uwork_kernel.platform.observability import outbound_trace_headers
-
-
-def _default_org_policy_fetch(server_url: str) -> OrgPolicyFetch:
-    """内核层策略核验：以调用方令牌经控制面读 /me/organization（不自报可信）。"""
-
-    def fetch(token: str) -> dict[str, object] | None:
-        import httpx
-
-        try:
-            resp = httpx.get(
-                f"{server_url}/api/v1/me/organization",
-                headers={"Authorization": token, **outbound_trace_headers()},
-                trust_env=False, timeout=10,
-            )
-        except httpx.HTTPError:
-            raise CustomCapabilityError(
-                CAPABILITY_POLICY_DENIED, "组织策略核验不可达，请联网后重试") from None
-        if resp.status_code == 200:
-            value: dict[str, object] | None = resp.json()
-            return value
-        if resp.status_code == 404:  # 无组织归属（§3.11.1：无上下文跳过判定）
-            return None
-        raise CustomCapabilityError(
-            CAPABILITY_POLICY_DENIED, f"组织策略核验失败：{resp.status_code}")
-
-    return fetch
 
 
 class CustomPayload(BaseModel):
@@ -76,7 +47,6 @@ class PreviewPayload(BaseModel):
 
 
 _CUSTOM_STATUS_BY_CODE: dict[str, int] = {
-    CAPABILITY_POLICY_DENIED: 403,
     CAPABILITY_CONFIRM_REQUIRED: 409,
     CAPABILITY_CUSTOM_INVALID: 422,
     CAPABILITY_CUSTOM_SCAN_REJECTED: 422,
@@ -92,7 +62,6 @@ def _raise_custom_error(exc: CustomCapabilityError) -> NoReturn:
 
 
 def build_custom_router(installer: CapabilityInstaller, *,
-                        org_policy_fetch: OrgPolicyFetch | None = None,
                         signing_secret: bytes = b"",
                         state: CapabilityStateStore | None = None,
                         mutation_lock: asyncio.Lock | None = None,
@@ -102,25 +71,22 @@ def build_custom_router(installer: CapabilityInstaller, *,
     与市场安装共用同一编排：账号级变更锁串行、``state`` 幂等初始化本机启停状态、
     安装前对账钩子由传入的 installer 承载（§3.1/§3.3.2）。
 
-    内核层策略核验令牌取 ``x-uwork-cloud-token`` 请求头（渲染层经 preload
-    白名单透传云端会话令牌；内核以之向控制面核验，不信任自报策略）。
+    个人创建自由（§3.12.3 DEC-4）：创建端点不做组织策略校验，组织治理在
+    组织空间启用/装配门生效。
     """
     manager = CustomCapabilityManager(
-        installer, org_policy_fetch=org_policy_fetch, signing_secret=signing_secret,
-        state=state)
+        installer, signing_secret=signing_secret, state=state)
     router = APIRouter()
     lock = mutation_lock if mutation_lock is not None else asyncio.Lock()
 
     @router.post("/v1/capabilities/custom")
-    async def create_custom(payload: CustomPayload,
-                            request: Request) -> dict[str, object]:
-        token = request.headers.get("x-uwork-cloud-token", "")
+    async def create_custom(payload: CustomPayload) -> dict[str, object]:
         # 账号级变更锁——与安装/启停/卸载串行（同 wiring 注入的同一把）
         async with lock:
             try:
                 result = manager.create_custom(
                     payload.payload, payload.origin, confirmed=payload.confirmed,
-                    method=payload.method, cloud_token=token)
+                    method=payload.method)
             except CustomCapabilityError as exc:
                 _raise_custom_error(exc)
         return {"capability_id": result.capability_id, "kind": result.kind,

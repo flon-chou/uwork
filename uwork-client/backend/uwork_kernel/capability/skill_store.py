@@ -44,15 +44,17 @@ class SkillStore:
         self._directory = directory
         self._lock = asyncio.Lock()
 
-    async def entries(self) -> list[SkillEntry]:
+    async def entries(self, *, space_id: str | None = None) -> list[SkillEntry]:
         """本轮有效集（幂等对账后）。组织策略读取失败按装配失败处理（fail-closed）。"""
         if not self._directory.assembly.installed_dirs("skill"):
             # 无已安装技能：有效集必为空，不读取组织策略；仍需清掉遗留条目
             wanted: dict[str, InstalledReference] = {}
         else:
+            refs = await (self._directory.read() if space_id is None
+                          else self._directory.read(space_id=space_id))
             wanted = {
                 cid: ref
-                for cid, ref in (await self._directory.read()).items()
+                for cid, ref in refs.items()
                 if ref.kind == "skill" and ref.view["selectable"]
             }
         async with self._lock:
@@ -74,9 +76,9 @@ class SkillStore:
             for cid, skill in sorted(skills.items())
         ]
 
-    async def list_skills(self) -> list[Skill]:
+    async def list_skills(self, *, space_id: str | None = None) -> list[Skill]:
         """工作区 ``list_skills`` 的产品实现面（官方装配与官方路由共用同一入口）。"""
-        return [entry.skill for entry in await self.entries()]
+        return [entry.skill for entry in await self.entries(space_id=space_id)]
 
     @staticmethod
     def _runtime_name(cid: str, skill: Skill, skills: dict[str, Skill]) -> str:

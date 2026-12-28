@@ -7,8 +7,8 @@
   agent_created 来源随内置 Agent 创建旅程取消（2026-12-06）拒非法；
 - 导入解析单源：parse_import_manifest 目录/zip 同治、授权要素逐项零正文，
   预览端点不落盘且先过 cache/ 白名单；
-- **BV-3**：组织 custom_capability_disabled=1 时内核两方式全拒——绕过界面直调
-  内核被拒负例（内核经控制面核验 /me/organization，不信任调用方自报）；
+- **DEC-4（OQ-09 反转）**：个人创建自由——组织 custom_capability_disabled=1 时
+  个人 form/import 创建不再被拒（组织空间启用/装配门在 assembly/references 校验）；
 - 编辑产生新版本旧版可回滚；删除引用影响面可见。
 """
 
@@ -38,23 +38,6 @@ from uwork_kernel.installer.core import CapabilityInstaller
 ACCOUNT = "qz4m2xk7ab3c"
 
 
-def _org_fetcher(payload: dict | None):
-    def fetch(token: str) -> dict | None:
-        return payload
-
-    return fetch
-
-
-def _disabled_org() -> dict:
-    return {"organization": {"id": "orgaaaaa2222", "name": "O", "status": "active"},
-            "role": "member", "custom_capability_disabled": 1}
-
-
-def _enabled_org() -> dict:
-    return {"organization": {"id": "orgaaaaa2222", "name": "O", "status": "active"},
-            "role": "member", "custom_capability_disabled": 0}
-
-
 @pytest.fixture
 def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     root = tmp_path / "data-root"
@@ -71,10 +54,9 @@ def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     return root, account_dir, installer
 
 
-def _manager(env, org: dict | None = None) -> CustomCapabilityManager:
+def _manager(env) -> CustomCapabilityManager:
     root, account_dir, installer = env
-    return CustomCapabilityManager(
-        installer, org_policy_fetch=_org_fetcher(org), signing_secret=b"t-b06-secret")
+    return CustomCapabilityManager(installer, signing_secret=b"t-b06-secret")
 
 
 def _skill_payload(name: str = "我的技能") -> dict:
@@ -116,7 +98,7 @@ def _rows(account_dir: Path) -> list[sqlite3.Row]:
                         "components": [], "resources": {"entry.txt": b"r"}}),
 ])
 def test_matrix_form_create(env, kind, payload_builder) -> None:
-    manager = _manager(env, _enabled_org())
+    manager = _manager(env)
     result = manager.create_custom(payload_builder(), "custom", confirmed=True,
                                    method="form")
     assert result.kind == kind
@@ -128,7 +110,7 @@ def test_matrix_form_create(env, kind, payload_builder) -> None:
 
 def test_form_connector_writes_declared_name(env) -> None:
     """表单创建连接器：connector.json 写入声明名 name（同展示名，V38）。"""
-    manager = _manager(env, _enabled_org())
+    manager = _manager(env)
     result = manager.create_custom(_connector_payload(), "custom", confirmed=True,
                                    method="form")
     row = next(r for r in _rows(env[1]) if r["capability_id"] == result.capability_id)
@@ -140,7 +122,7 @@ def test_form_connector_writes_declared_name(env) -> None:
 
 def test_matrix_import_selfsigned(env) -> None:
     root, account_dir, installer = env
-    manager = _manager(env, _enabled_org())
+    manager = _manager(env)
     archive = _import_archive(
         root, "import-skill.zip",
         {"SKILL.md": b"---\nname: legacy\n---\n# legacy\n"})
@@ -157,7 +139,7 @@ def test_matrix_import_selfsigned(env) -> None:
 
 def test_matrix_import_connector(env) -> None:
     root, _, _ = env
-    manager = _manager(env, _enabled_org())
+    manager = _manager(env)
     archive = _import_archive(
         root, "import-conn.zip",
         {"connector.json": json.dumps(
@@ -172,7 +154,7 @@ def test_matrix_import_connector(env) -> None:
 def test_matrix_import_plugin(env) -> None:
     """矩阵余格：plugin×import。"""
     root, _, _ = env
-    manager = _manager(env, _enabled_org())
+    manager = _manager(env)
     archive = _import_archive(
         root, "import-plugin.zip",
         {"plugin.json": json.dumps({
@@ -189,7 +171,7 @@ def test_matrix_import_directory(env) -> None:
     source.mkdir(parents=True)
     (source / "SKILL.md").write_text(
         "---\nname: 目录导入\n---\n# 指令\n", encoding="utf-8")
-    manager = _manager(env, _enabled_org())
+    manager = _manager(env)
     result = manager.create_custom(
         {"kind": "skill", "archive_path": str(source)}, "custom",
         confirmed=True, method="import")
@@ -203,7 +185,7 @@ def test_import_directory_symlink_rejected(env) -> None:
     source.mkdir(parents=True)
     (source / "SKILL.md").write_text("---\nname: x\n---\nb", encoding="utf-8")
     (source / "escape").symlink_to(env[0])
-    manager = _manager(env, _enabled_org())
+    manager = _manager(env)
     with pytest.raises(CustomCapabilityError) as ei:
         manager.create_custom({"kind": "skill", "archive_path": str(source)},
                               "custom", confirmed=True, method="import")
@@ -215,7 +197,7 @@ def test_import_directory_symlink_rejected(env) -> None:
 
 
 def test_unconfirmed_create_rejected(env) -> None:
-    manager = _manager(env, _enabled_org())
+    manager = _manager(env)
     before = _rows(env[1])
     with pytest.raises(CustomCapabilityError) as ei:
         manager.create_custom(_skill_payload(), "custom", confirmed=False,
@@ -227,7 +209,7 @@ def test_unconfirmed_create_rejected(env) -> None:
 
 
 def test_agent_created_origin_rejected(env) -> None:
-    manager = _manager(env, _enabled_org())
+    manager = _manager(env)
     with pytest.raises(CustomCapabilityError) as ei:
         manager.create_custom(_skill_payload("Agent 草案"), "agent_created",
                               confirmed=True, method="form")
@@ -279,7 +261,7 @@ def test_parse_import_manifest_connector_authorization(env) -> None:
 def test_import_kind_mismatch_rejected(env) -> None:
     archive = _import_archive(env[0], "kind-mismatch.zip",
                               {"SKILL.md": b"---\nname: x\n---\nb"})
-    manager = _manager(env, _enabled_org())
+    manager = _manager(env)
     with pytest.raises(CustomCapabilityError) as ei:
         manager.create_custom({"kind": "connector", "archive_path": str(archive)},
                               "custom", confirmed=True, method="import")
@@ -293,8 +275,7 @@ def test_import_kind_mismatch_rejected(env) -> None:
 def _custom_app(installer: CapabilityInstaller) -> FastAPI:
     app = FastAPI()
     app.include_router(build_custom_router(
-        installer, org_policy_fetch=_org_fetcher(_enabled_org()),
-        signing_secret=b"t-b06-secret"))
+        installer, signing_secret=b"t-b06-secret"))
     return app
 
 
@@ -324,61 +305,58 @@ def test_preview_outside_cache_rejected(env, tmp_path: Path) -> None:
     assert resp.json()["detail"]["code"] == CAPABILITY_CUSTOM_INVALID
 
 
-# —— BV-3：组织禁用两方式全拒（绕过界面直调内核） ——
+# —— DEC-4（OQ-09 反转）：个人创建自由（组织禁用自定义不再拒个人创建） ——
 
 
 @pytest.mark.parametrize("method,payload_kind", [
     ("form", "skill"), ("form", "connector"), ("form", "plugin"),
     ("import", "skill"), ("import", "connector"), ("import", "plugin"),
 ])
-def test_bv3_org_disabled_rejects_all_methods(env, method, payload_kind) -> None:
+def test_personal_creation_allowed_when_org_disabled(env, method, payload_kind) -> None:
     root, _, _ = env
-    manager = _manager(env, _disabled_org())
+    manager = _manager(env)
     if method == "form":
         payload = (_skill_payload() if payload_kind == "skill"
                    else _connector_payload() if payload_kind == "connector"
                    else {"kind": "plugin", "display_name": "P", "components": []})
     else:
         if payload_kind == "skill":
-            files = {"SKILL.md": b"---\nname: x\n---\nb"}
+            files = {"SKILL.md": b"---\nname: x\ndescription: d\n---\nb"}
         elif payload_kind == "connector":
             files = {"connector.json": json.dumps({"mcp_type": "stdio",
                                                    "command": "c"}).encode()}
         else:
             files = {"plugin.json": json.dumps({
                 "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
-                "name": "bv3-plugin"}).encode()}
+                "name": "personal-plugin"}).encode()}
         payload = {"kind": payload_kind,
                    "archive_path": str(_import_archive(
-                       root, f"bv3-{payload_kind}.zip", files))}
-    with pytest.raises(CustomCapabilityError) as ei:
-        manager.create_custom(payload, "custom", confirmed=True, method=method)
-    assert ei.value.code == "CAPABILITY_POLICY_DENIED"
-    assert _rows(env[1]) == []  # 拒绝路径零落盘
+                       root, f"personal-{payload_kind}.zip", files))}
+    result = manager.create_custom(payload, "custom", confirmed=True, method=method)
+    assert result.kind == payload_kind
+    assert any(r["capability_id"] == result.capability_id for r in _rows(env[1]))
 
 
-def test_bv3_kernel_enforcement_via_endpoint(env) -> None:
-    """负例：绕过界面直调内核 POST /v1/capabilities/custom 仍被内核层拒绝。"""
+def test_custom_endpoint_allows_personal_creation(env) -> None:
+    """个人创建自由：POST /v1/capabilities/custom 不因组织禁用自定义而拒。"""
     root, account_dir, installer = env
     app = FastAPI()
     app.include_router(build_custom_router(
-        installer, org_policy_fetch=_org_fetcher(_disabled_org()),
-        signing_secret=b"t-b06-secret"))
+        installer, signing_secret=b"t-b06-secret"))
     resp = TestClient(app).post(
         "/v1/capabilities/custom",
         json={"kind": "skill", "payload": _skill_payload(),
               "origin": "custom", "confirmed": True, "method": "form"},
         headers={"x-uwork-cloud-token": "bearer-any"})
-    assert resp.status_code == 403
-    assert resp.json()["detail"]["code"] == "CAPABILITY_POLICY_DENIED"
-    assert _rows(account_dir) == []
+    assert resp.status_code == 200, resp.text
+    assert _rows(account_dir)
 
 
 # —— 载荷校验与安全扫描 ——
 
 
 def test_invalid_payload_rejected(env) -> None:
-    manager = _manager(env, _enabled_org())
+    manager = _manager(env)
     with pytest.raises(CustomCapabilityError) as ei:
         manager.create_custom({"kind": "skill", "display_name": ""}, "custom",
                               confirmed=True, method="form")
@@ -387,7 +365,7 @@ def test_invalid_payload_rejected(env) -> None:
 
 def test_import_secret_material_rejected(env) -> None:
     root, _, _ = env
-    manager = _manager(env, _enabled_org())
+    manager = _manager(env)
     archive = _import_archive(
         root, "leak.zip",
         {"SKILL.md": b"---\nname: leak\n---\nuse api_key=sk-live-abcdef1234567890"})
@@ -402,7 +380,7 @@ def test_import_outside_cache_rejected(env, tmp_path: Path) -> None:
     outside = tmp_path / "outside.zip"
     with zipfile.ZipFile(outside, "w") as zf:
         zf.writestr("SKILL.md", b"x")
-    manager = _manager(env, _enabled_org())
+    manager = _manager(env)
     with pytest.raises(CustomCapabilityError) as ei:
         manager.create_custom({"kind": "skill", "archive_path": str(outside)},
                               "custom", confirmed=True, method="import")
@@ -413,7 +391,7 @@ def test_import_outside_cache_rejected(env, tmp_path: Path) -> None:
 
 
 def test_short_id_dedup(env) -> None:
-    manager = _manager(env, _enabled_org())
+    manager = _manager(env)
     ids = set()
     for i in range(3):
         result = manager.create_custom(_skill_payload(f"技能{i}"), "custom",
@@ -427,7 +405,7 @@ def test_short_id_dedup(env) -> None:
 
 
 def test_edit_versions_and_rollback(env) -> None:
-    manager = _manager(env, _enabled_org())
+    manager = _manager(env)
     first = manager.create_custom(_skill_payload("v1"), "custom", confirmed=True,
                                   method="form")
     cid = first.capability_id
@@ -449,7 +427,7 @@ def test_edit_versions_and_rollback(env) -> None:
 
 
 def test_delete_impact_via_references(env) -> None:
-    manager = _manager(env, _enabled_org())
+    manager = _manager(env)
     created = manager.create_custom(_skill_payload(), "custom", confirmed=True,
                                     method="form")
     cid = created.capability_id
@@ -481,8 +459,7 @@ def _stateful_custom_app(env, *, mutation_lock=None, before_install=None):
     )
     app = FastAPI()
     app.include_router(build_custom_router(
-        scoped, org_policy_fetch=_org_fetcher(_enabled_org()),
-        signing_secret=b"t-b06-secret",
+        scoped, signing_secret=b"t-b06-secret",
         state=CapabilityStateStore(account_dir / "platform.db"),
         mutation_lock=mutation_lock,
     ))

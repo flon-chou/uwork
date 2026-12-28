@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from typing import Any
 
 from uwork_kernel.platform.observability import outbound_trace_headers
 
@@ -32,3 +33,31 @@ def org_default(server_url: str) -> OrgFetch:
         return dict(response.json())
 
     return org
+
+
+def org_space_denied_reason(
+    policy: dict[str, Any] | None,
+    *,
+    capability_id: str,
+    org_id: str,
+    is_custom: bool,
+) -> str | None:
+    """组织空间批准校验（§3.12.3 DEC-4）：返回拒绝原因，None 表示批准。
+
+    判据：组织策略 active 且组织一致；`custom_capability_disabled` 禁自定义能力
+    （含其提取组件）；`allowed_capability_ids` 若下发按白名单过滤。
+    """
+    if not isinstance(policy, dict):
+        return "组织策略不可用"
+    organization = policy.get("organization")
+    if not isinstance(organization, dict) or organization.get("status") != "active":
+        return "组织未激活"
+    policy_org_id = organization.get("id")
+    if isinstance(policy_org_id, str) and policy_org_id and policy_org_id != org_id:
+        return "空间归属与当前组织不一致"
+    if policy.get("custom_capability_disabled") in (1, True) and is_custom:
+        return "组织策略已禁用自定义能力"
+    allowed = policy.get("allowed_capability_ids")
+    if isinstance(allowed, list) and capability_id not in allowed:
+        return f"组织策略外能力：{capability_id}"
+    return None

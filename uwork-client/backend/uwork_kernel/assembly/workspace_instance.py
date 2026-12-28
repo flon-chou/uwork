@@ -45,6 +45,14 @@ def build_workspace_manager(
 ) -> Any:
     """账号运行时按官方工作区实例解析执行根；引导运行时回落官方本地管理器。"""
     if spaces_manager is not None:
+        status_of = getattr(spaces_manager, "workspace_space_status", None)
+
+        def _space_id_of(workspace_id: str) -> str | None:
+            if not callable(status_of):
+                return None
+            status = status_of(workspace_id)
+            return str(status[0]) if isinstance(status, tuple) and status else None
+
         return ExecutionWorkspaceManager(
             basedir,
             resolve_execution_root=lambda workspace_id: (
@@ -56,6 +64,7 @@ def build_workspace_manager(
                 MessageBusKeys.session_lock(session_id)
             ),
             skills=skill_store,
+            space_id_of=_space_id_of,
             default_mcps=default_mcps,
         )
     return LocalWorkspaceManager(basedir=basedir, default_mcps=default_mcps)

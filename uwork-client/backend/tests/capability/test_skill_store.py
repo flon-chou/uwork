@@ -64,13 +64,14 @@ def _install(env: SimpleNamespace, cid: str, name: str, *, version: str = "1.0.0
     env.installer.install(archive, cid, "organization")
 
 
-def _store(env: SimpleNamespace, org: Any = None) -> SkillStore:
+def _store(env: SimpleNamespace, org: Any = None, *,
+           space_id: str | None = None) -> SkillStore:
     def org_fetch(token: str) -> Any:
         env.calls.append(token)
         return org
 
     directory = ReferenceDirectory(
-        AssemblyInput(env.root, env.account_dir, state=env.state),
+        AssemblyInput(env.root, env.account_dir, state=env.state, space_id=space_id),
         org_fetch=org_fetch, token=lambda: "t",
         secrets=lambda ref: "", stdio_injectable=False)
     return SkillStore(runtime_paths.account_skills_dir(ACCOUNT), directory)
@@ -174,9 +175,21 @@ async def test_raw_name_occupying_a_fallback_name_also_falls_back(
 
 
 async def test_policy_outside_skill_is_not_effective(env: SimpleNamespace) -> None:
+    """组织空间门：白名单外技能在组织空间不可见；个人空间不受治理策略约束。"""
     _install(env, SKILL_A, "skill-a")
-    org = {"organization": {"status": "active"}, "allowed_capability_ids": []}
-    assert await _store(env, org).entries() == []
+    org = {"organization": {"id": "o", "status": "active"},
+           "allowed_capability_ids": []}
+    assert [e.capability_id for e in await _store(env, org).entries()] == [SKILL_A]
+    with sqlite3.connect(env.account_dir / "platform.db") as conn:
+        conn.execute(
+            "INSERT INTO business_space (id, owner_type, owner_id, name, kind,"
+            " default_session_id, status, folder_limit, cloud_version, synced_at,"
+            " created_at, updated_at) VALUES ('orgspace0001', 'organization', 'o',"
+            " '组织空间', 'normal', NULL, 'active', 16, 1,"
+            " '2026-12-28T00:00:00+00:00', '2026-12-28T00:00:00+00:00',"
+            " '2026-12-28T00:00:00+00:00')")
+        conn.commit()
+    assert await _store(env, org, space_id="orgspace0001").entries() == []
 
 
 async def test_without_installed_skills_policy_is_not_read(env: SimpleNamespace) -> None:

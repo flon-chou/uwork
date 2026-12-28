@@ -24,8 +24,10 @@ from uwork_kernel.api.installer import build_installer_router
 from uwork_kernel.capability.assembly import (
     CAPABILITY_NOT_INSTALLED,
     CAPABILITY_POLICY_DENIED,
+    AssemblyError,
     AssemblyInput,
     RuntimeAssembly,
+    set_enabled_local,
 )
 from uwork_kernel.capability.plugin_manifest import component_capability_id
 from uwork_kernel.capability.state import CapabilityStateStore
@@ -181,11 +183,30 @@ class FakeOrg:
                 "allowed_capability_ids": sorted(self.allowed)}
 
 
-def _client(env, org: FakeOrg, runtime: RuntimeAssembly | None = None) -> TestClient:
+ORG_SPACE = "orgspace0001"
+PERSONAL_SPACE = "perspace0001"
+
+
+def _seed_space(account_dir: Path, space_id: str, *, owner_type: str = "account",
+                owner_id: str = ACCOUNT) -> None:
+    with sqlite3.connect(account_dir / "platform.db") as conn:
+        conn.execute(
+            "INSERT INTO business_space (id, owner_type, owner_id, name, kind,"
+            " default_session_id, status, folder_limit, cloud_version, synced_at,"
+            " created_at, updated_at) VALUES (?, ?, ?, ?, 'normal', NULL, 'active', 16,"
+            " ?, ?, '2026-12-28T00:00:00+00:00', '2026-12-28T00:00:00+00:00')",
+            (space_id, owner_type, owner_id, f"space-{space_id}",
+             1 if owner_type == "organization" else None,
+             "2026-12-28T00:00:00+00:00" if owner_type == "organization" else None))
+
+
+def _client(env, org: FakeOrg, runtime: RuntimeAssembly | None = None,
+            space_id: str | None = None) -> TestClient:
     root, account_dir, _, _ = env
     app = FastAPI()
     app.include_router(build_enable_disable_router(
-        AssemblyInput(root, account_dir), org_fetch=org.org, runtime=runtime))
+        AssemblyInput(root, account_dir, space_id=space_id),
+        org_fetch=org.org, runtime=runtime))
     return TestClient(app)
 
 
@@ -246,10 +267,11 @@ def test_capabilities_list_carries_enabled_flag(env) -> None:
 
 
 def test_bv4_policy_outside_enable_rejected_at_kernel(env) -> None:
-    """BV-4 内核层：策略外启用绕过界面直调内核被拒（三层拒绝第③层）。"""
+    """组织空间启用门：策略外启用绕过界面直调内核被拒（三层拒绝第③层）。"""
     root, account_dir, _, _ = env
+    _seed_space(account_dir, ORG_SPACE, owner_type="organization", owner_id="o")
     org = FakeOrg(allowed={SKILL_A})  # 白名单外＝SKILL_B
-    client = _client(env, org)
+    client = _client(env, org, space_id=ORG_SPACE)
     resp = client.post(f"/v1/capabilities/{SKILL_B}/enable",
                        headers={"x-uwork-cloud-token": "t"})
     assert resp.status_code == 403
@@ -257,17 +279,100 @@ def test_bv4_policy_outside_enable_rejected_at_kernel(env) -> None:
     assert _state(account_dir).rows() == {}  # 未落任何状态行
 
 
-def test_org_read_failure_denies_enable_without_writing_state(env) -> None:
-    """组织策略不可达时启用 fail-closed（策略外不得被静默启用）。"""
+def test_org_space_enable_requires_approval(env) -> None:
     root, account_dir, _, _ = env
+    _seed_space(account_dir, ORG_SPACE, owner_type="organization", owner_id="o")
+    org = FakeOrg(allowed={SKILL_A})
+    assembly = AssemblyInput(root, account_dir, space_id=ORG_SPACE)
+    with pytest.raises(AssemblyError) as e:
+        set_enabled_local(assembly, SKILL_B, True, org_fetch=org.org, token="t")
+    assert e.value.code == CAPABILITY_POLICY_DENIED
+    assert _state(account_dir).rows() == {}
+    set_enabled_local(assembly, SKILL_A, True, org_fetch=org.org, token="t")
+    assert _state(account_dir).is_enabled(SKILL_A) is True
+
+
+def test_personal_enable_allowed_when_org_disabled(env) -> None:
+    """OQ-09 反转：个人空间启用不受治理类组织策略约束（组织禁用自定义不拦）。"""
+    root, account_dir, _, _ = env
+    _seed_space(account_dir, PERSONAL_SPACE)
+
+    def denying(token: str) -> dict:
+        return {"organization": {"id": "o", "name": "O", "status": "active"},
+                "custom_capability_disabled": 1, "allowed_capability_ids": []}
+
+    assembly = AssemblyInput(root, account_dir, space_id=PERSONAL_SPACE)
+    set_enabled_local(assembly, SKILL_A, True, org_fetch=denying, token="t")
+    assert _state(account_dir).is_enabled(SKILL_A) is True
+
+
+def test_personal_enable_does_not_read_org_policy(env) -> None:
+    root, account_dir, _, _ = env
+    _seed_space(account_dir, PERSONAL_SPACE)
+    calls: list[str] = []
+
+    def failing(token: str) -> dict:
+        calls.append(token)
+        raise OSError("network down")
+
+    assembly = AssemblyInput(root, account_dir, space_id=PERSONAL_SPACE)
+    set_enabled_local(assembly, SKILL_A, True, org_fetch=failing, token="t")
+    assert calls == []
+    assert _state(account_dir).is_enabled(SKILL_A) is True
+
+
+def test_org_space_enable_blocks_custom_when_org_disabled(env) -> None:
+    root, account_dir, _, _ = env
+    _seed_space(account_dir, ORG_SPACE, owner_type="organization", owner_id="o")
+    account_installer = CapabilityInstaller(root, scope="account", account_dir=account_dir)
+    archive = tmp_path_zip = account_dir / "custom.zip"
+    with zipfile.ZipFile(tmp_path_zip, "w") as zf:
+        zf.writestr("capability.json", json.dumps(
+            {"capability_id": "customskill2", "kind": "skill", "version": "1.0.0",
+             "display_name": "自定义技能"}).encode())
+        zf.writestr("SKILL.md", _skill_md("自定义技能"))
+    account_installer.install(archive, "customskill2", "custom")
+
+    def disabled_custom(token: str) -> dict:
+        return {"organization": {"id": "o", "name": "O", "status": "active"},
+                "custom_capability_disabled": 1}
+
+    assembly = AssemblyInput(root, account_dir, space_id=ORG_SPACE)
+    with pytest.raises(AssemblyError) as e:
+        set_enabled_local(assembly, "customskill2", True,
+                          org_fetch=disabled_custom, token="t")
+    assert e.value.code == CAPABILITY_POLICY_DENIED
+
+
+def test_org_read_failure_denies_enable_without_writing_state(env) -> None:
+    """组织空间策略不可达时启用 fail-closed（策略外不得被静默启用）。"""
+    root, account_dir, _, _ = env
+    _seed_space(account_dir, ORG_SPACE, owner_type="organization", owner_id="o")
     org = FakeOrg(allowed=None)
     org.fail = True
-    client = _client(env, org)
+    client = _client(env, org, space_id=ORG_SPACE)
     resp = client.post(f"/v1/capabilities/{SKILL_A}/enable",
                        headers={"x-uwork-cloud-token": "t"})
     assert resp.status_code == 403
     assert resp.json()["detail"]["code"] == CAPABILITY_POLICY_DENIED
     assert _state(account_dir).rows() == {}
+
+
+def test_enable_endpoint_org_space_query_gate(env) -> None:
+    root, account_dir, _, _ = env
+    _seed_space(account_dir, ORG_SPACE, owner_type="organization", owner_id="o")
+    org = FakeOrg(allowed={SKILL_A})
+    client = _client(env, org)
+    denied = client.post(
+        f"/v1/capabilities/{SKILL_B}/enable?space_id={ORG_SPACE}",
+        headers={"x-uwork-cloud-token": "t"})
+    assert denied.status_code == 403
+    assert denied.json()["detail"]["code"] == CAPABILITY_POLICY_DENIED
+    allowed = client.post(
+        f"/v1/capabilities/{SKILL_B}/enable",
+        headers={"x-uwork-cloud-token": "t"})
+    assert allowed.status_code == 200, allowed.text
+    assert _state(account_dir).is_enabled(SKILL_B) is True
 
 
 class _CountingRuntime:

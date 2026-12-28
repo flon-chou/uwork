@@ -171,7 +171,8 @@ def build_chat_router(
         if references is None:
             raise HTTPException(503, detail={"message": "能力目录尚未就绪"})
         try:
-            return {"capabilities": [item.view for item in (await references.read()).values()]}
+            entries = await references.read(space_id=space_id)
+            return {"capabilities": [item.view for item in entries.values()]}
         except ReferenceError as exc:
             raise chat_http_error(exc) from exc
 

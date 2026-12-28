@@ -2,11 +2,11 @@
 
 三类×两方式矩阵；短 ID 查重；本地导入自签（内核进程密钥 HMAC，§3.12.3 口径）
 ＋「未验证发布者」＋同级安全扫描（三防＋凭证明文拒）。红线：确认门禁升通用
-（2026-12-06）——任何来源未经 confirmed 先校验后拒绝零落盘；BV-3：组织禁用
-经控制面核验 /me/organization 后两方式全拒（不自报可信）。编辑＝同 ID 再创建
-走更新语义（版本自增、``.uwork-versions/`` 留档可回滚）；插件经
-PluginInstaller 七步；删除影响面经安装清单 references 视图。端点面在
-custom_api（§3.18）。
+（2026-12-06）——任何来源未经 confirmed 先校验后拒绝零落盘；个人创建自由
+（2026-12-28 DEC-4 翻 OQ-09：组织治理类策略在组织空间启用/装配门校验，不在
+创建处拦截）。编辑＝同 ID 再创建走更新语义（版本自增、``.uwork-versions/``
+留档可回滚）；插件经 PluginInstaller 七步；删除影响面经安装清单 references 视图。
+端点面在 custom_api（§3.18）。
 """
 
 from __future__ import annotations
@@ -18,7 +18,6 @@ import re
 import secrets
 import sqlite3
 import zipfile
-from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
@@ -27,7 +26,6 @@ from uwork_kernel.capability.staging import (
     CAPABILITY_CONFIRM_REQUIRED,
     CAPABILITY_CUSTOM_INVALID,
     CAPABILITY_CUSTOM_SCAN_REJECTED,
-    CAPABILITY_POLICY_DENIED,
     CustomCapabilityError,
     stage_custom_archive,
 )
@@ -35,7 +33,7 @@ from uwork_kernel.capability.state import INSTALL_DEFAULT, CapabilityStateStore
 
 __all__ = [  # 再导出（域错误面单一入口，消费方不直连 staging）
     "CAPABILITY_CONFIRM_REQUIRED", "CAPABILITY_CUSTOM_INVALID",
-    "CAPABILITY_CUSTOM_SCAN_REJECTED", "CAPABILITY_POLICY_DENIED",
+    "CAPABILITY_CUSTOM_SCAN_REJECTED",
     "CustomCapabilityError", "CustomCapabilityManager", "CustomResult",
 ]
 from uwork_kernel.installer.core import (
@@ -51,7 +49,6 @@ from uwork_kernel.installer.links import PluginInstaller
 
 _SHORT_ID_ALPHABET = "abcdefghijklmnopqrstuvwxyz234567"
 VERSIONS_DIRNAME = ".uwork-versions"
-OrgPolicyFetch = Callable[[str], dict[str, object] | None]
 
 
 @dataclass(frozen=True)
@@ -67,21 +64,19 @@ class CustomCapabilityManager:
     """账号级自定义能力管理器（installer=scope=account 的核心安装器）。"""
 
     def __init__(self, installer: CapabilityInstaller, *,
-                 org_policy_fetch: OrgPolicyFetch | None = None,
                  signing_secret: bytes = b"",
                  state: CapabilityStateStore | None = None) -> None:
         if installer.scope != "account":
             raise ValueError("自定义能力为账号级（§3.12）：installer 须 scope=account")
         self.installer = installer
-        self._org_policy_fetch = org_policy_fetch
         self._signing_secret = signing_secret
         self._state = state
         self._guard = InstallerGuard()
 
     # —— 产品接口 ——
 
-    def create_custom(self, payload: dict[str, object], origin: str, *, confirmed: bool,
-                      method: str, cloud_token: str = "") -> CustomResult:
+    def create_custom(self, payload: dict[str, object], origin: str, *,
+                      confirmed: bool, method: str) -> CustomResult:
         if origin != "custom":
             raise CustomCapabilityError(
                 CAPABILITY_CUSTOM_INVALID, f"非法自定义来源：{origin!r}")
@@ -92,7 +87,6 @@ class CustomCapabilityManager:
         if not confirmed:
             raise CustomCapabilityError(
                 CAPABILITY_CONFIRM_REQUIRED, "创建未经用户确认不落盘（§3.12.1）")
-        self._enforce_org_policy(cloud_token)
         kind = payload.get("kind")
         if kind not in ("skill", "connector", "plugin"):
             raise CustomCapabilityError(
@@ -159,20 +153,6 @@ class CustomCapabilityManager:
                                   method="import")
 
     # —— 内部设施：策略/ID/扫描 ——
-
-    def _enforce_org_policy(self, cloud_token: str) -> None:
-        """BV-3 内核层：组织禁用两方式全拒（§3.12.3/§3.11.1）。"""
-        if self._org_policy_fetch is None:
-            return  # 未接线（无组织上下文判定能力）时由云端层把关
-        org = self._org_policy_fetch(cloud_token)
-        if org is None:
-            return  # 无组织归属：跳过判定（个人账号全部可启用）
-        organization = org.get("organization")
-        if isinstance(organization, dict) and organization.get("status") == "active" \
-                and org.get("custom_capability_disabled") in (1, True):
-            raise CustomCapabilityError(
-                CAPABILITY_POLICY_DENIED,
-                "组织策略已禁用自定义能力，三种创建方式全部关闭（§3.12.3）")
 
     def _new_capability_id(self) -> str:
         """12 字符随机短 ID＋账号内查重（§3.12.2：随机 60 bit，查重兜底）。"""

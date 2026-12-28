@@ -12,7 +12,7 @@ from typing import Any
 
 from uwork_kernel.capability.assembly import AssemblyInput
 from uwork_kernel.capability.installed import list_installed_view
-from uwork_kernel.capability.org import OrgFetch
+from uwork_kernel.capability.org import OrgFetch, org_space_denied_reason
 from uwork_kernel.capability.plugin_manifest import (
     PluginManifestError,
     component_capability_id,
@@ -81,7 +81,7 @@ class ReferenceDirectory:
         self.policy_excluded: set[str] = set()
         self.disabled: set[str] = set()
 
-    async def read(self) -> dict[str, InstalledReference]:
+    async def read(self, *, space_id: str | None = None) -> dict[str, InstalledReference]:
         """目录失败与空目录不同；不在读面启动 MCP 或获取业务结果。"""
         try:
             organization = await asyncio.to_thread(self.org_fetch, self.token())
@@ -89,11 +89,15 @@ class ReferenceDirectory:
             raise ReferenceError(
                 "CAPABILITY_REFERENCE_UNAVAILABLE", "组织策略读取失败，请稍后重试"
             ) from exc
-        return self.resolve(organization or {})
+        return self.resolve(organization or {}, space_id=space_id)
 
-    def resolve(self, policy: dict[str, Any]) -> dict[str, InstalledReference]:
+    def resolve(self, policy: dict[str, Any], *,
+                space_id: str | None = None) -> dict[str, InstalledReference]:
         self.disabled = self.assembly.state.disabled_ids()
-        found: dict[str, InstalledReference] = {}
+        self.policy_excluded = set()
+        org_space = self.assembly.org_space_owner(space_id)
+        rows_by_scope: list[tuple[Path, dict[str, Any]]] = []
+        origins: dict[str, str] = {}
         for scope, base in (
             ("device", self.assembly.data_root),
             ("account", self.assembly.account_dir),
@@ -102,77 +106,82 @@ class ReferenceDirectory:
                 self.assembly.data_root, scope=scope, account_dir=self.assembly.account_dir
             )
             for row in list_installed_view(installer):
-                cid, kind = str(row["capability_id"]), str(row["kind"])
-                if cid in found or kind not in KINDS:
-                    continue
-                if cid in self.disabled:
-                    continue  # 停用项在内核响应层隐藏（§3.11.1/§3.19.3），不做前端 filter
-                allowed = policy.get("allowed_capability_ids")
-                if isinstance(allowed, list) and cid not in allowed:
+                origins[str(row["capability_id"])] = str(row["origin"])
+                rows_by_scope.append((base, row))
+        found: dict[str, InstalledReference] = {}
+        for base, row in rows_by_scope:
+            cid, kind = str(row["capability_id"]), str(row["kind"])
+            if cid in found or kind not in KINDS:
+                continue
+            if cid in self.disabled:
+                continue  # 停用项在内核响应层隐藏（§3.11.1/§3.19.3），不做前端 filter
+            if org_space is not None:
+                if org_space_denied_reason(
+                    policy, capability_id=cid, org_id=org_space[1],
+                    is_custom=_is_custom_row(row, origins),
+                ) is not None:
                     self.policy_excluded.add(cid)
                     continue
-                if policy.get("custom_capability_disabled") and row["origin"] == "custom":
-                    continue
-                subdir, marker = KINDS[kind]
-                directory = base / "capabilities" / subdir / cid
-                code = None
-                metadata: dict[str, Any] = {}
-                digest = ""
+            subdir, marker = KINDS[kind]
+            directory = base / "capabilities" / subdir / cid
+            code = None
+            metadata: dict[str, Any] = {}
+            digest = ""
+            try:
+                if (
+                    Path(str(row["directory"])) != directory
+                    or directory.is_symlink()
+                    or not directory.resolve().is_relative_to(base.resolve())
+                ):
+                    raise ValueError("安装实体不在固定目录")
+                metadata = json.loads((directory / "capability.json").read_text())
+                if (
+                    metadata.get("capability_id") != cid
+                    or metadata.get("kind") != kind
+                    or metadata.get("version") != row["version"]
+                ):
+                    raise ValueError("安装记录与清单不一致")
+                data = (directory / marker).read_bytes()
+                digest = hashlib.sha256(data).hexdigest()
+            except (OSError, ValueError, TypeError):
+                code = "CAPABILITY_REFERENCE_UNAVAILABLE"
+            conflicts = json.loads(str(row.get("conflict") or "[]"))
+            if row["status"] != "installed" or conflicts:
+                code = "CAPABILITY_REFERENCE_UNAVAILABLE"
+            reason = "安装实体或组件不可用"
+            if code is None and kind == "connector":
                 try:
-                    if (
-                        Path(str(row["directory"])) != directory
-                        or directory.is_symlink()
-                        or not directory.resolve().is_relative_to(base.resolve())
+                    spec = ConnectorDirectory.load(directory)
+                    if missing_key_refs(spec, self.secrets):
+                        code, reason = "CONNECTOR_AUTHORIZATION_MISSING", "连接器尚未授权"
+                    elif (
+                        spec.mcp_type == "stdio"
+                        and spec.env_key_refs
+                        and not self.stdio_injectable
                     ):
-                        raise ValueError("安装实体不在固定目录")
-                    metadata = json.loads((directory / "capability.json").read_text())
-                    if (
-                        metadata.get("capability_id") != cid
-                        or metadata.get("kind") != kind
-                        or metadata.get("version") != row["version"]
-                    ):
-                        raise ValueError("安装记录与清单不一致")
-                    data = (directory / marker).read_bytes()
-                    digest = hashlib.sha256(data).hexdigest()
-                except (OSError, ValueError, TypeError):
-                    code = "CAPABILITY_REFERENCE_UNAVAILABLE"
-                conflicts = json.loads(str(row.get("conflict") or "[]"))
-                if row["status"] != "installed" or conflicts:
-                    code = "CAPABILITY_REFERENCE_UNAVAILABLE"
-                reason = "安装实体或组件不可用"
-                if code is None and kind == "connector":
-                    try:
-                        spec = ConnectorDirectory.load(directory)
-                        if missing_key_refs(spec, self.secrets):
-                            code, reason = "CONNECTOR_AUTHORIZATION_MISSING", "连接器尚未授权"
-                        elif (
-                            spec.mcp_type == "stdio"
-                            and spec.env_key_refs
-                            and not self.stdio_injectable
-                        ):
-                            code, reason = (
-                                "CONNECTOR_SECRET_INJECTION_UNSUPPORTED",
-                                "凭证注入尚未就绪",
-                            )
-                    except ConnectorError:
-                        code, reason = "CAPABILITY_REFERENCE_UNAVAILABLE", "连接器声明不可用"
-                view = {
-                    "capability_id": cid,
-                    "kind": kind,
-                    "display_name": str(metadata.get("display_name") or cid),
-                    "summary": str(metadata.get("summary") or metadata.get("description") or ""),
-                    "icon_key": str(metadata.get("icon_key") or metadata.get("icon") or ""),
-                    "version": str(row["version"]),
-                    "origin": str(row["origin"]),
-                    "publisher": str(metadata.get("publisher") or ""),
-                    "selectable": code is None,
-                }
-                if code:
-                    view.update(unavailable_code=code, unavailable_reason=reason)
-                found[cid] = InstalledReference(
-                    cid, kind, directory, view, digest,
-                    archive_sha256=str(row.get("archive_sha256") or ""),
-                )
+                        code, reason = (
+                            "CONNECTOR_SECRET_INJECTION_UNSUPPORTED",
+                            "凭证注入尚未就绪",
+                        )
+                except ConnectorError:
+                    code, reason = "CAPABILITY_REFERENCE_UNAVAILABLE", "连接器声明不可用"
+            view = {
+                "capability_id": cid,
+                "kind": kind,
+                "display_name": str(metadata.get("display_name") or cid),
+                "summary": str(metadata.get("summary") or metadata.get("description") or ""),
+                "icon_key": str(metadata.get("icon_key") or metadata.get("icon") or ""),
+                "version": str(row["version"]),
+                "origin": str(row["origin"]),
+                "publisher": str(metadata.get("publisher") or ""),
+                "selectable": code is None,
+            }
+            if code:
+                view.update(unavailable_code=code, unavailable_reason=reason)
+            found[cid] = InstalledReference(
+                cid, kind, directory, view, digest,
+                archive_sha256=str(row.get("archive_sha256") or ""),
+            )
         for item in found.values():
             if item.kind != "plugin":
                 continue
@@ -199,11 +208,12 @@ class ReferenceDirectory:
                 )
         return found
 
-    async def validate(self, parts: list[ContentPart] | None) -> list[dict[str, Any]]:
+    async def validate(self, parts: list[ContentPart] | None, *,
+                       space_id: str | None = None) -> list[dict[str, Any]]:
         refs = [p for p in parts or [] if isinstance(p, CapabilityPart)]
         if not refs:
             return []
-        entries = await self.read()
+        entries = await self.read(space_id=space_id)
         for ref in refs:
             if ref.capability_id in self.policy_excluded:
                 raise ReferenceError(
@@ -246,6 +256,24 @@ class ReferenceDirectory:
         """停用连接器 ID（官方 MCPClient.name 即 capability_id）。"""
         connectors = self.assembly.installed_dirs("connector")
         return {cid for cid in self.assembly.state.disabled_ids() if cid in connectors}
+
+
+def _is_custom_row(row: dict[str, Any], origins: dict[str, str]) -> bool:
+    origin = str(row["origin"])
+    if origin == "custom":
+        return True
+    if origin != "plugin_component":
+        return False
+    refs = row.get("references")
+    if not isinstance(refs, list):
+        return False
+    for ref in refs:
+        if not isinstance(ref, dict) or ref.get("kind") != "plugin":
+            continue
+        parent = ref.get("ref_id")
+        if isinstance(parent, str) and origins.get(parent) == "custom":
+            return True
+    return False
 
 
 def build_reference_directory(

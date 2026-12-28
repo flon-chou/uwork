@@ -23,9 +23,11 @@ async def assemble_referenced(
     workspace: Any, agent_id: str, session_id: str,
     selected: list[dict[str, Any]], fixed: list[dict[str, Any]], resume: bool,
     default_mcps: list[Any] | None, other_groups: list[Any],
+    space_id: str | None = None,
 ) -> tuple[Toolkit, list[Skill], list[dict[str, Any]]]:
     """按本轮引用装配 Toolkit，返回（Toolkit、本轮硬装配技能、逐能力快照）。"""
-    entries = await directory.read()
+    entries = await (directory.read() if space_id is None
+                     else directory.read(space_id=space_id))
     required = {item["capability_id"] for item in selected}
     if resume:
         # S-3：续接入口不做可选性硬门（拒绝决定须可达官方引擎）；
@@ -37,7 +39,9 @@ async def assemble_referenced(
             required.update(ref_item.components)
         # S-2：新轮只硬装配引用项＋组件；默认面经官方 Toolkit 原规则容错保留。
         chosen = sorted(required)
-    store_entries = {entry.capability_id: entry for entry in await skill_store.entries()}
+    known_entries = await (skill_store.entries() if space_id is None
+                           else skill_store.entries(space_id=space_id))
+    store_entries = {entry.capability_id: entry for entry in known_entries}
     # 本轮硬装配项从默认面剔除，避免同一物化条目以两种运行名重复暴露。
     referenced = {str(store_entries[cid].path) for cid in chosen if cid in store_entries}
     default_skills = [x for x in base_basic.skills_or_loaders

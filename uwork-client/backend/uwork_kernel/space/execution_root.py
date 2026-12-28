@@ -47,7 +47,21 @@ LOGGER = logging.getLogger("uwork_kernel.space.execution_root")
 class SkillSource(Protocol):
     """自持技能目录的消费面（§3.2.1）：工作区只认这一接口，不认官方分区。"""
 
-    async def list_skills(self) -> list[Skill]: ...
+    async def list_skills(self, *, space_id: str | None = None) -> list[Skill]: ...
+
+
+class SpaceScopedSkillSource:
+    """按工作区实例所属空间作用域取有效技能（组织空间门随装配生效）。"""
+
+    def __init__(self, source: SkillSource, space_id: str | None) -> None:
+        self._source = source
+        self._space_id = space_id
+
+    async def list_skills(self, *, space_id: str | None = None) -> list[Skill]:
+        effective = space_id if space_id is not None else self._space_id
+        if effective is None:
+            return await self._source.list_skills()
+        return await self._source.list_skills(space_id=effective)
 
 
 def purge_official_skill_partitions(basedir: str | Path) -> None:
@@ -160,6 +174,7 @@ class ExecutionWorkspaceManager(LocalWorkspaceManager):
         resolve_execution_root: Callable[[str], str | None],
         skills: SkillSource | None = None,
         run_active: Callable[[str], Awaitable[bool]] | None = None,
+        space_id_of: Callable[[str], str | None] | None = None,
         **kwargs: Any,
     ) -> None:
         kwargs.setdefault("isolation", IsolationPolicy.PER_SESSION)
@@ -167,6 +182,7 @@ class ExecutionWorkspaceManager(LocalWorkspaceManager):
         self._resolve_execution_root = resolve_execution_root
         self._skills = skills
         self._run_active = run_active
+        self._space_id_of = space_id_of
 
     def _workdir_for(self, agent_id: str, session_id: str, workspace_id: str | None) -> str:
         default_root = os.path.join(self._basedir, "agents", agent_id)
@@ -226,12 +242,16 @@ class ExecutionWorkspaceManager(LocalWorkspaceManager):
                 ws, _ = cached
                 self._cache[key] = (ws, time.monotonic())
                 return ws
+            skills: SkillSource | None = self._skills
+            if (skills is not None and self._space_id_of is not None
+                    and session_id != ""):
+                skills = SpaceScopedSkillSource(skills, self._space_id_of(workspace_id))
             workspace = SpaceExecutionWorkspace(
                 workspace_id=workspace_id,
                 workdir=workdir,
                 state_root=os.path.join(self._basedir, "agents", agent_id),
                 default_mcps=self._default_mcps,
-                skills=self._skills,  # 不传 skill_paths：官方播种关闭（§3.2.1）
+                skills=skills,  # 不传 skill_paths：官方播种关闭（§3.2.1）
             )
             await workspace.initialize()
             self._cache[key] = (workspace, time.monotonic())

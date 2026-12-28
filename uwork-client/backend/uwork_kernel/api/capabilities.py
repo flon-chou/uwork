@@ -34,7 +34,8 @@ def build_enable_disable_router(
     router = APIRouter()
     lock = mutation_lock if mutation_lock is not None else asyncio.Lock()
 
-    async def _handle(capability_id: str, request: Request, enable: bool) -> dict[str, object]:
+    async def _handle(capability_id: str, request: Request, enable: bool,
+                      space_id: str | None) -> dict[str, object]:
         token = request.headers.get("x-uwork-cloud-token", "")
         # M2：账号级变更锁——安装/启停/卸载串行；锁内复核启用集合与安装实体后装配
         async with lock:
@@ -50,7 +51,8 @@ def build_enable_disable_router(
                 )
             try:
                 set_enabled_local(
-                    assembly, capability_id, enable, org_fetch=org_fetch, token=token
+                    assembly, capability_id, enable, org_fetch=org_fetch, token=token,
+                    space_id=space_id,
                 )
             except AssemblyError as exc:
                 raise HTTPException(
@@ -62,11 +64,13 @@ def build_enable_disable_router(
                 runtime, capability_id, enable, kind=found[0] if found else None)
 
     @router.post("/v1/capabilities/{capability_id}/enable")
-    async def enable_capability(capability_id: str, request: Request) -> dict[str, object]:
-        return await _handle(capability_id, request, True)
+    async def enable_capability(capability_id: str, request: Request,
+                                space_id: str | None = None) -> dict[str, object]:
+        return await _handle(capability_id, request, True, space_id)
 
     @router.post("/v1/capabilities/{capability_id}/disable")
-    async def disable_capability(capability_id: str, request: Request) -> dict[str, object]:
-        return await _handle(capability_id, request, False)
+    async def disable_capability(capability_id: str, request: Request,
+                                 space_id: str | None = None) -> dict[str, object]:
+        return await _handle(capability_id, request, False, space_id)
 
     return router

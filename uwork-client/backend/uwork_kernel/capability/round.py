@@ -49,12 +49,19 @@ class CapabilityRoundMiddleware(MiddlewareBase):
         self.skill_store = skill_store
         self.workspace, self.bus, self.agent_id = workspace, bus, agent_id
         self.pending, self.dispatches = PendingReplyStore(db_path), ChatStore(db_path)
+        workspace_id = str(getattr(workspace, "workspace_id", "") or "")
+        self.space_id: str | None = None
+        status_of = getattr(spaces, "workspace_space_status", None)
+        if workspace_id and callable(status_of):
+            status = status_of(workspace_id)
+            if isinstance(status, tuple) and status:
+                self.space_id = str(status[0])
         self.resources = MonitorResources(
             account_id,
             db_path,
             session_id,
             spaces,
-            str(getattr(workspace, "workspace_id", "") or "") or None,
+            workspace_id or None,
         )
         self.reply_id = ""
         self.skills: list[Skill] = []
@@ -136,7 +143,8 @@ class CapabilityRoundMiddleware(MiddlewareBase):
                 and record.session_id == self.session
             ):
                 payload = ChatSendPayload.model_validate_json(record.payload_json)
-                self.selected = await self.directory.validate(payload.content_parts)
+                self.selected = await self.directory.validate(
+                    payload.content_parts, space_id=self.space_id)
             elif (message.metadata or {}).get("capability_references"):
                 raise ReferenceError("CAPABILITY_REFERENCE_INVALID", "引用缺少本账号发送登记")
         await record_monitor(
@@ -175,7 +183,8 @@ class CapabilityRoundMiddleware(MiddlewareBase):
                 base_basic, directory=self.directory, skill_store=self.skill_store,
                 workspace=self.workspace, agent_id=self.agent_id, session_id=self.session,
                 selected=self.selected, fixed=self.fixed, resume=resume,
-                default_mcps=default_mcps, other_groups=agent.toolkit.tool_groups[1:])
+                default_mcps=default_mcps, other_groups=agent.toolkit.tool_groups[1:],
+                space_id=self.space_id)
             self.fixed = snapshots
             await record_monitor(
                 self.pending, self.bus, self.reply_id,
@@ -219,7 +228,8 @@ class CapabilityRoundMiddleware(MiddlewareBase):
         ) else name
         # 到此已通过官方参数校验和 PermissionEngine；凭证/治理策略再验不授予额外权限。
         if any(mapped_name in item.get("tools", []) for item in self.fixed):
-            entries = await self.directory.read()
+            entries = await (self.directory.read() if self.space_id is None
+                             else self.directory.read(space_id=self.space_id))
             for item in self.fixed:
                 if mapped_name in item.get("tools", []):
                     live = self.directory.require(entries, item["capability_id"])

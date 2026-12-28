@@ -40,16 +40,18 @@ from uwork_kernel.turn.resources import MonitorResources, json_documents
 from uwork_kernel.turn.store import PendingReplyStore
 
 
-def _install_row(db: Path, cid: str, kind: str, version: str = "1.0.0") -> None:
+def _install_row(db: Path, cid: str, kind: str, version: str = "1.0.0",
+                 origin: str = "marketplace") -> None:
     with sqlite3.connect(db) as conn:
         conn.execute(
             "INSERT INTO business_capability_install (id, capability_id, kind, version,"
             " origin,"
             " status, directory, archive_sha256, conflict,"
             " references_json, installed_at,"
-            " scope) VALUES (?, ?, ?, ?, 'marketplace', 'installed', ?, ?, '[]', '[]',"
+            " scope) VALUES (?, ?, ?, ?, ?, 'installed', ?, ?, '[]', '[]',"
             " '2026-12-04T00:00:00+00:00', 'device')",
-            (f"ins-{cid}", cid, kind, version, f"capabilities/{kind}s/{cid}", "0" * 64),
+            (f"ins-{cid}", cid, kind, version, origin,
+             f"capabilities/{kind}s/{cid}", "0" * 64),
         )
         conn.commit()
 
@@ -105,24 +107,39 @@ def _standard_plugin(
 
 
 def _directory(
-    tmp_path: Path, disabled: list[str], monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, disabled: list[str], monkeypatch: pytest.MonkeyPatch,
+    *, org_fetch: Any = None, space_id: str | None = None,
 ) -> ReferenceDirectory:
     """引用目录（启停取本机状态表；``disabled`` 之外无行＝启用）。"""
     data_root = tmp_path / "data"
     account = tmp_path / "account"
-    account.mkdir(parents=True)
+    account.mkdir(parents=True, exist_ok=True)
     monkeypatch.setenv("UWORK_DATA_ROOT", str(data_root))
     init_databases(account)
-    assembly = AssemblyInput(data_root, account)
+    assembly = AssemblyInput(data_root, account, space_id=space_id)
     for cid in disabled:
         assembly.state.set_enabled(cid, False)
     return ReferenceDirectory(
         assembly,
-        org_fetch=lambda token: {},
+        org_fetch=org_fetch or (lambda token: {}),
         token=lambda: "",
         secrets=lambda ref: "configured",
         stdio_injectable=True,
     )
+
+
+def _seed_space(db: Path, space_id: str, *, owner_type: str = "account",
+                owner_id: str = "account") -> None:
+    with sqlite3.connect(db) as conn:
+        conn.execute(
+            "INSERT INTO business_space (id, owner_type, owner_id, name, kind,"
+            " default_session_id, status, folder_limit, cloud_version, synced_at,"
+            " created_at, updated_at) VALUES (?, ?, ?, ?, 'normal', NULL, 'active', 16,"
+            " ?, ?, '2026-12-28T00:00:00+00:00', '2026-12-28T00:00:00+00:00')",
+            (space_id, owner_type, owner_id, f"space-{space_id}",
+             1 if owner_type == "organization" else None,
+             "2026-12-28T00:00:00+00:00" if owner_type == "organization" else None))
+        conn.commit()
 
 
 def test_parts_validation_rejects_mismatch_and_duplicates() -> None:
@@ -200,6 +217,63 @@ def test_plugin_version_conflict_unselectable(
     assert entries[greet].view["selectable"] is True
     assert entries[pid].view["selectable"] is False
     assert entries[pid].view["unavailable_reason"] == "插件组件缺失、停用、未授权或版本冲突"
+
+
+def test_personal_reference_not_filtered_by_org_policy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """OQ-09 反转：个人空间引用不受治理类组织策略（白名单/自定义禁用）约束。"""
+    policy = {"organization": {"id": "o", "status": "active"},
+              "allowed_capability_ids": [], "custom_capability_disabled": 1}
+    directory = _directory(tmp_path, [], monkeypatch, org_fetch=lambda token: policy)
+    root = directory.assembly.data_root
+    _skill(root, "aaaaaaaaaaaa")
+    _install_row(root / "install.db", "aaaaaaaaaaaa", "skill", origin="custom")
+    entries = directory.resolve(policy)
+    assert entries["aaaaaaaaaaaa"].view["selectable"] is True
+    assert directory.policy_excluded == set()
+
+
+def test_org_space_reference_requires_approval(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """组织空间引用门：白名单外能力被排除且显式引用拒 CAPABILITY_POLICY_DENIED。"""
+    policy = {"organization": {"id": "o", "status": "active"},
+              "allowed_capability_ids": ["bbbbbbbbbbbb"]}
+    data_root = tmp_path / "data"
+    directory = _directory(tmp_path, [], monkeypatch, org_fetch=lambda token: policy)
+    _seed_space(directory.assembly.account_dir / "platform.db",
+                "orgspace0001", owner_type="organization", owner_id="o")
+    root = directory.assembly.data_root
+    _skill(root, "aaaaaaaaaaaa")
+    _install_row(root / "install.db", "aaaaaaaaaaaa", "skill")
+    entries = directory.resolve(policy, space_id="orgspace0001")
+    assert "aaaaaaaaaaaa" not in entries
+    assert "aaaaaaaaaaaa" in directory.policy_excluded
+    with pytest.raises(ReferenceError) as exc:
+        asyncio.run(directory.validate(
+            [CapabilityPart(type="capability", capability_id="aaaaaaaaaaaa", kind="skill")],
+            space_id="orgspace0001"))
+    assert exc.value.code == "CAPABILITY_POLICY_DENIED"
+    assert data_root.exists()
+
+
+def test_org_space_custom_disabled_hides_custom_origin(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    policy = {"organization": {"id": "o", "status": "active"},
+              "custom_capability_disabled": 1}
+    directory = _directory(tmp_path, [], monkeypatch, org_fetch=lambda token: policy)
+    _seed_space(directory.assembly.account_dir / "platform.db",
+                "orgspace0001", owner_type="organization", owner_id="o")
+    root = directory.assembly.data_root
+    _skill(root, "aaaaaaaaaaaa")
+    _install_row(root / "install.db", "aaaaaaaaaaaa", "skill", origin="custom")
+    personal = directory.resolve(policy)
+    assert "aaaaaaaaaaaa" in personal
+    org = directory.resolve(policy, space_id="orgspace0001")
+    assert "aaaaaaaaaaaa" not in org
+    assert "aaaaaaaaaaaa" in directory.policy_excluded
 
 
 class _Spaces:
@@ -451,7 +525,7 @@ def _send_service(tmp_path: Path, directory: ReferenceDirectory) -> Any:
     )
 
 
-@pytest.mark.parametrize("state", ["uninstalled", "disabled", "no_auth", "policy"])
+@pytest.mark.parametrize("state", ["uninstalled", "disabled", "no_auth"])
 def test_send_rejects_unavailable_reference_before_official(
     tmp_path: Path, state: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -485,8 +559,6 @@ def test_send_rejects_unavailable_reference_before_official(
             raise ConnectorSecretError("CONNECTOR_AUTHORIZATION_MISSING", "未授权")
 
         directory.secrets = _missing
-    if state == "policy":
-        directory.org_fetch = lambda token: {"allowed_capability_ids": ["bbbbbbbbbbbb"]}
     cid = "cccccccccccc" if state == "uninstalled" else "aaaaaaaaaaaa"
     if state == "no_auth":
         cid = "bbbbbbbbbbbb"
@@ -516,7 +588,6 @@ def test_send_rejects_unavailable_reference_before_official(
         "uninstalled": "CAPABILITY_NOT_INSTALLED",
         "disabled": "CAPABILITY_REFERENCE_UNAVAILABLE",
         "no_auth": "CONNECTOR_AUTHORIZATION_MISSING",
-        "policy": "CAPABILITY_POLICY_DENIED",
     }[state]
     assert exc.value.code == expected
 

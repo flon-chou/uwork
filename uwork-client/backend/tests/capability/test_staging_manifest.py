@@ -55,3 +55,28 @@ def test_scan_payload_rejects_plaintext_secret() -> None:
     with pytest.raises(CustomCapabilityError) as ei:
         scan_payload(b"token=sk-live-abcdef1234567890", "SKILL.md")
     assert ei.value.code == CAPABILITY_CUSTOM_SCAN_REJECTED
+
+
+def test_plugin_authorization_discloses_setup_guide_without_values() -> None:
+    payload = {
+        "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+        "name": "p",
+        "extensions": {"com.uwork": {"setup_guide": {
+            "钉钉文档": {
+                "url": "https://aihub.dingtalk.com/#/mcp",
+                "capability_id": "abcabcabcabc",
+                "credential_keys": [{
+                    "key": "CONFIG",
+                    "name": "配置",
+                    "key_ref": "uwork:connector:abcabcabcabc:CONFIG",
+                }],
+            },
+        }}},
+    }
+    items = authorization(
+        "plugin", {"plugin.json": json.dumps(payload).encode()}, ("plugin.json",), "P"
+    )
+    labels = {item["label"]: item["values"] for item in items}
+    assert labels["配置引导"] == ["钉钉文档：https://aihub.dingtalk.com/#/mcp"]
+    assert labels["配置凭证键"] == ["钉钉文档:CONFIG"]
+    assert "uwork:connector" not in json.dumps(items, ensure_ascii=False)

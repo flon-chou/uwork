@@ -105,8 +105,41 @@ def authorization(kind: str, contents: dict[str, bytes], entries: tuple[str, ...
     if kind == "connector":
         return tuple(connector_items(
             json_object(contents["connector.json"], "connector.json")))
-    json_object(contents["plugin.json"], "plugin.json")
-    return ({"label": "组件绑定", "values": plugin_bindings(contents, entries)},)
+    payload = json_object(contents["plugin.json"], "plugin.json")
+    items: list[dict[str, object]] = [
+        {"label": "组件绑定", "values": plugin_bindings(contents, entries)},
+    ]
+    items.extend(setup_guide_items(payload))
+    return tuple(items)
+
+
+def setup_guide_items(payload: dict[str, object]) -> list[dict[str, object]]:
+    """Qoder guided-setup 配置引导披露：server 名＋配置页 URL 与占位凭证键名，零值。"""
+    extensions = payload.get("extensions")
+    namespace = extensions.get("com.uwork") if isinstance(extensions, dict) else None
+    guides = namespace.get("setup_guide") if isinstance(namespace, dict) else None
+    if not isinstance(guides, dict) or not guides:
+        return []
+    guide_values: list[str] = []
+    key_values: list[str] = []
+    for name in sorted(guides):
+        guide = guides[name]
+        if not isinstance(guide, dict):
+            continue
+        url = guide.get("url")
+        if isinstance(url, str) and url:
+            guide_values.append(f"{name}：{url}")
+        keys = guide.get("credential_keys")
+        if isinstance(keys, list):
+            for item in keys:
+                if isinstance(item, dict) and isinstance(item.get("key"), str) and item["key"]:
+                    key_values.append(f"{name}:{item['key']}")
+    items: list[dict[str, object]] = []
+    if guide_values:
+        items.append({"label": "配置引导", "values": guide_values})
+    if key_values:
+        items.append({"label": "配置凭证键", "values": key_values})
+    return items
 
 
 def connector_items(payload: dict[str, object]) -> list[dict[str, object]]:

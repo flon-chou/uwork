@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 
+from uwork_kernel.capability import dialect_normalize
 from uwork_kernel.capability.dialect import (
     CAPABILITY_DIALECT_INVALID,
     DialectError,
@@ -320,6 +321,77 @@ def test_normalize_workdeck_to_standard(tmp_path: Path) -> None:
     assert m.name == "workdeck.demo"
     assert m.mcp_servers[0].transport == "stdio"
     assert [s.name for s in m.skills] == ["report"]
+
+
+# —— Qoder guided-setup 映射（Task 4） ——
+
+
+def test_qoder_guided_setup_to_keyref(tmp_path: Path) -> None:
+    from uwork_kernel.capability.plugin_manifest import component_capability_id
+
+    _qoder_plugin(tmp_path, mcp={
+        "钉钉文档": {
+            "type": "guided-setup",
+            "_setup": {
+                "url": "https://aihub.dingtalk.com/#/mcp",
+                "description": "1. Open DingTalk AI Hub",
+                "descriptionZh": "1. 打开钉钉 AI 能力中心",
+                "token": "should-not-copy",
+            },
+        },
+        "local": {"command": "node", "args": ["x.js"]},
+    })
+    target = tmp_path / "out"
+    res = normalize_to_standard(tmp_path, target)
+    assert res.dialect == "qoder"
+    plugin = json.loads((target / "plugin.json").read_text(encoding="utf-8"))
+    guide = plugin["extensions"]["com.uwork"]["setup_guide"]["钉钉文档"]
+    cid = component_capability_id("connector", "钉钉文档")
+    assert guide["url"] == "https://aihub.dingtalk.com/#/mcp"
+    assert guide["description"] == "1. Open DingTalk AI Hub"
+    assert guide["descriptionZh"] == "1. 打开钉钉 AI 能力中心"
+    assert guide["capability_id"] == cid
+    key_meta = guide["credential_keys"][0]
+    assert key_meta["key"] == "CONFIG"
+    assert key_meta["name"] == "配置"
+    assert key_meta["is_required"] is True and key_meta["is_secret"] is True
+    assert key_meta["key_ref"] == f"uwork:connector:{cid}:CONFIG"
+    raw = (target / "plugin.json").read_text(encoding="utf-8")
+    assert "should-not-copy" not in raw  # 凭证零明文：_setup 其他值不复制
+    m = parse_plugin_manifest(target)
+    assert [s.name for s in m.mcp_servers] == ["local"]  # guided-setup 不伪造成可加载 server
+    assert "connector:钉钉文档" not in res.components
+
+
+def test_qoder_guided_setup_only_omits_mcp_json(tmp_path: Path) -> None:
+    _qoder_plugin(tmp_path, mcp={
+        "钉钉文档": {
+            "type": "guided-setup",
+            "_setup": {"url": "https://aihub.dingtalk.com/#/mcp"},
+        },
+    })
+    target = tmp_path / "out"
+    res = normalize_to_standard(tmp_path, target)
+    assert not (target / "mcp.json").exists()
+    m = parse_plugin_manifest(target)
+    assert m.mcp_servers == ()
+    plugin = json.loads((target / "plugin.json").read_text(encoding="utf-8"))
+    assert "钉钉文档" in plugin["extensions"]["com.uwork"]["setup_guide"]
+    assert res.dialect == "qoder"
+
+
+def test_qoder_guided_setup_missing_setup_url_rejected(tmp_path: Path) -> None:
+    _qoder_plugin(tmp_path, mcp={"钉钉文档": {"type": "guided-setup", "_setup": {}}})
+    with pytest.raises(DialectError) as ei:
+        normalize_to_standard(tmp_path, tmp_path / "out")
+    assert ei.value.code == CAPABILITY_DIALECT_INVALID
+
+
+def test_dialect_normalize_module_entry(tmp_path: Path) -> None:
+    """拆分后实现模块可独立消费（dialect 公开入口委托同一实现）。"""
+    _claude_plugin(tmp_path)
+    res = dialect_normalize.normalize_to_standard(tmp_path, tmp_path / "out")
+    assert res.dialect == "claude-code"
 
 
 # —— 负例 ——

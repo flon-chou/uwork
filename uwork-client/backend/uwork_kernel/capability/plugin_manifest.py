@@ -59,7 +59,7 @@ class McpComponent:
 
 @dataclass(frozen=True)
 class ComponentDecl:
-    kind: str  # skill | connector | command | agent | cli
+    kind: str  # skill | connector | command | agent | cli | hooks
     name: str
     version: str
     path: str  # 相对插件根
@@ -173,6 +173,8 @@ def discover_components(payload: Path) -> list[ComponentDecl]:
     if cli is not None:
         decls.append(ComponentDecl(
             "cli", str(cli["name"]), version, "com.uwork/cli/cli.json", version))
+    if (payload / "hooks.json").exists():
+        decls.append(ComponentDecl("hooks", "hooks", version, "hooks.json", version))
     return decls
 
 

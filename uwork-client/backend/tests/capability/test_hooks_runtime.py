@@ -1,0 +1,301 @@
+"""hooks 子进程执行契约与结果合并（§3.20.8）。"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+from pathlib import Path
+from typing import Any
+
+import pytest
+from agentscope.tool import ExecResult
+
+from uwork_kernel.capability.hooks_manifest import (
+    HOOK_HANDLER_FAILED,
+    HOOKS_UNAVAILABLE,
+    Handler,
+)
+from uwork_kernel.capability.hooks_runtime import (
+    HookBinding,
+    HookInvocation,
+    HookSandboxUnavailable,
+    merge_hook_results,
+    run_event,
+    run_hook,
+)
+
+
+async def local_runner(invocation: HookInvocation) -> ExecResult:
+    """测试用真实子进程执行器（模拟沙箱后端的 exec_shell 契约）。"""
+    process = await asyncio.create_subprocess_exec(
+        *invocation.argv,
+        cwd=invocation.cwd,
+        env=invocation.env,
+        stdin=asyncio.subprocess.PIPE,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    try:
+        out, err = await asyncio.wait_for(
+            process.communicate(invocation.stdin), timeout=invocation.timeout
+        )
+    except TimeoutError:
+        process.kill()
+        await process.communicate()
+        return ExecResult(exit_code=-1, stdout=b"", stderr=b"timed out")
+    return ExecResult(exit_code=process.returncode or 0, stdout=out, stderr=err)
+
+
+def _script(plugin: Path, name: str, body: str) -> str:
+    hooks = plugin / "hooks"
+    hooks.mkdir(parents=True, exist_ok=True)
+    path = hooks / name
+    path.write_text("#!/bin/sh\n" + body, encoding="utf-8")
+    path.chmod(0o755)
+    return f"./hooks/{name}"
+
+
+def _event(name: str) -> dict[str, Any]:
+    return {
+        "hook_event_name": name,
+        "session_id": "session-1",
+        "cwd": "/workspace",
+    }
+
+
+async def test_run_hook_stdin_single_json_and_env_closed(tmp_path: Path) -> None:
+    plugin = tmp_path / "plugin"
+    plugin.mkdir()
+    data = tmp_path / "plugin-data"
+    cmd = _script(
+        plugin,
+        "record",
+        'cat > "$PLUGIN_DATA/stdin.json"\n'
+        'pwd > "$PLUGIN_DATA/cwd.txt"\n'
+        'printf \'{"additional_context":"ok"}\'\n',
+    )
+    monkeypatch_env = {"SECRET_TOKEN": "do-not-leak"}
+    old = {k: os.environ.get(k) for k in monkeypatch_env}
+    os.environ.update(monkeypatch_env)
+    try:
+        event = _event("SessionStart")
+        result = await run_hook(
+            Handler(command=cmd), event, plugin, data, runner=local_runner
+        )
+    finally:
+        for key, value in old.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+    assert result.ok and result.decision == {"additional_context": "ok"}
+    raw = (data / "stdin.json").read_text(encoding="utf-8")
+    assert json.loads(raw) == event
+    assert raw.strip().startswith("{") and raw.strip().endswith("}")
+    assert (data / "cwd.txt").read_text(encoding="utf-8").strip() == str(plugin.resolve())
+
+
+async def test_plugin_env_injected_whitelist_and_args_expanded(tmp_path: Path) -> None:
+    plugin = tmp_path / "plugin"
+    plugin.mkdir()
+    data = tmp_path / "data"
+    cmd = _script(
+        plugin,
+        "env",
+        'cat > /dev/null\n'
+        'printf \'{"additional_context":"%s|%s|%s|%s"}\' '
+        '"$PLUGIN_ROOT" "$PLUGIN_DATA" "$1" "${SECRET_TOKEN-unset}"\n',
+    )
+    os.environ["SECRET_TOKEN"] = "leak"
+    try:
+        result = await run_hook(
+            Handler(command=cmd, args=("${PLUGIN_ROOT}/a",)),
+            _event("SessionStart"),
+            plugin,
+            data,
+            runner=local_runner,
+        )
+    finally:
+        os.environ.pop("SECRET_TOKEN", None)
+    assert result.ok
+    context = result.decision["additional_context"]
+    parts = context.split("|")
+    assert parts[0] == str(plugin.resolve())
+    assert parts[1] == str(data.resolve())
+    assert parts[2] == f"{plugin.resolve()}/a"
+    assert parts[3] == "unset"
+
+
+@pytest.mark.parametrize("output", ["", "   \n\t "])
+async def test_empty_stdout_is_no_opinion(tmp_path: Path, output: str) -> None:
+    plugin = tmp_path / "plugin"
+    plugin.mkdir()
+    cmd = _script(plugin, "empty", f"cat > /dev/null\nprintf '{output}'\n")
+    result = await run_hook(
+        Handler(command=cmd), _event("SessionStart"), plugin, tmp_path / "data",
+        runner=local_runner,
+    )
+    assert result.ok and result.decision is None
+
+
+@pytest.mark.parametrize(
+    "event,output",
+    [
+        ("SessionStart", "{}"),
+        ("PreToolUse", "{}"),
+        ("PreToolUse", '{"decision":"allow","reason":"x"}'),
+        ("PreToolUse", '{"decision":"deny"}'),
+        ("PreToolUse", '{"decision":"deny","reason":" "}'),
+        ("PreToolUse", '{"decision":"ask"}'),
+        ("PostToolUse", '{"additional_context":""}'),
+        ("Stop", '{"decision":"continue"}'),
+        ("Stop", '{"decision":"stop","reason":"x"}'),
+        ("UserPromptSubmit", '{"decision":"allow"}'),
+        ("UserPromptSubmit", '{"decision":"deny","reason":"no","extra":1}'),
+        ("SessionStart", '[{"additional_context":"x"}]'),
+        ("SessionStart", '{"additional_context":"a"}{"additional_context":"b"}'),
+        ("SessionStart", "not json"),
+    ],
+)
+async def test_invalid_output_fails(tmp_path: Path, event: str, output: str) -> None:
+    plugin = tmp_path / "plugin"
+    plugin.mkdir()
+    payload = output.replace("'", "'\\''")
+    cmd = _script(plugin, "out", f"cat > /dev/null\nprintf '%s' '{payload}'\n")
+    result = await run_hook(
+        Handler(command=cmd), _event(event), plugin, tmp_path / "data",
+        runner=local_runner,
+    )
+    assert not result.ok
+    assert result.code == HOOK_HANDLER_FAILED
+    assert result.detail == "invalid_output"
+
+
+async def test_nonzero_exit_is_failure_even_with_valid_stdout(tmp_path: Path) -> None:
+    plugin = tmp_path / "plugin"
+    plugin.mkdir()
+    cmd = _script(
+        plugin,
+        "fail",
+        'cat > /dev/null\nprintf \'{"additional_context":"ignored"}\'\nexit 2\n',
+    )
+    result = await run_hook(
+        Handler(command=cmd), _event("SessionStart"), plugin, tmp_path / "data",
+        runner=local_runner,
+    )
+    assert not result.ok and result.code == HOOK_HANDLER_FAILED
+    assert result.detail == "nonzero_exit"
+    assert result.decision is None
+
+
+async def test_timeout_fails_and_kills_process(tmp_path: Path) -> None:
+    plugin = tmp_path / "plugin"
+    plugin.mkdir()
+    data = tmp_path / "data"
+    cmd = _script(
+        plugin,
+        "slow",
+        'cat > /dev/null\nsleep 1\necho late > "$PLUGIN_DATA/late.txt"\n',
+    )
+    result = await run_hook(
+        Handler(command=cmd), _event("SessionStart"), plugin, data,
+        runner=local_runner, timeout=0.2,
+    )
+    assert not result.ok and result.code == HOOK_HANDLER_FAILED
+    assert result.detail == "timeout"
+    await asyncio.sleep(1.1)
+    assert not (data / "late.txt").exists()
+
+
+async def test_output_limit_exceeded_fails(tmp_path: Path) -> None:
+    plugin = tmp_path / "plugin"
+    plugin.mkdir()
+    cmd = _script(plugin, "big", "cat > /dev/null\nyes x | head -c 1100000\n")
+    result = await run_hook(
+        Handler(command=cmd), _event("SessionStart"), plugin, tmp_path / "data",
+        runner=local_runner,
+    )
+    assert not result.ok and result.detail == "output_too_large"
+
+
+async def test_unavailable_sandbox_is_fail_closed(tmp_path: Path) -> None:
+    plugin = tmp_path / "plugin"
+    plugin.mkdir()
+    cmd = _script(plugin, "nop", "cat > /dev/null\nexit 0\n")
+
+    async def runner(invocation: HookInvocation) -> ExecResult:
+        raise HookSandboxUnavailable("platform unsupported")
+
+    result = await run_hook(
+        Handler(command=cmd), _event("PreToolUse"), plugin, tmp_path / "data",
+        runner=runner,
+    )
+    assert not result.ok and result.code == HOOKS_UNAVAILABLE
+    assert result.decision is None
+
+
+async def test_event_runs_all_handlers_same_input_and_merges(tmp_path: Path) -> None:
+    plugin = tmp_path / "plugin"
+    plugin.mkdir()
+    good = _script(
+        plugin,
+        "good",
+        'input=$(cat)\n'
+        'printf \'{"decision":"allow"}\'\n',
+    )
+    bad = _script(plugin, "bad", "cat > /dev/null\nexit 1\n")
+    deny = _script(
+        plugin,
+        "deny",
+        'cat > /dev/null\nprintf \'{"decision":"deny","reason":"policy"}\'\n',
+    )
+    bindings = [
+        HookBinding("p1", plugin, tmp_path / "d1", Handler(command=good)),
+        HookBinding("p2", plugin, tmp_path / "d2", Handler(command=bad)),
+        HookBinding("p3", plugin, tmp_path / "d3", Handler(command=deny)),
+    ]
+    agg = await run_event("PreToolUse", bindings, _event("PreToolUse"), runner=local_runner)
+    assert agg.decision == "deny" and agg.reasons == ("policy",)
+    assert agg.failed and not agg.unavailable
+
+
+def test_merge_userpromptsubmit_deny_discards_context() -> None:
+    from uwork_kernel.capability.hooks_runtime import HookResult
+
+    results = [
+        HookResult(True, {"additional_context": "ctx-1"}),
+        HookResult(True, {"decision": "deny", "reason": "blocked"}),
+    ]
+    agg = merge_hook_results("UserPromptSubmit", results)
+    assert agg.decision == "deny" and agg.reasons == ("blocked",)
+    assert agg.contexts == ()
+
+
+def test_merge_stop_collects_all_reasons_and_ignores_failures() -> None:
+    from uwork_kernel.capability.hooks_runtime import HookResult
+
+    results = [
+        HookResult(True, {"decision": "continue", "reason": "r1"}),
+        HookResult(False, code=HOOK_HANDLER_FAILED, detail="nonzero_exit"),
+        HookResult(True, {"decision": "continue", "reason": "r2"}),
+    ]
+    agg = merge_hook_results("Stop", results)
+    assert agg.decision == "continue" and agg.reasons == ("r1", "r2")
+    assert agg.failed
+
+
+def test_merge_session_and_post_contexts_ignore_pair() -> None:
+    from uwork_kernel.capability.hooks_runtime import HookResult
+
+    for event in ("SessionStart", "PostToolUse"):
+        results = [
+            HookResult(True, {"additional_context": "c1"}),
+            HookResult(True, None),
+            HookResult(False, code=HOOK_HANDLER_FAILED, detail="timeout"),
+            HookResult(True, {"additional_context": "c2"}),
+        ]
+        agg = merge_hook_results(event, results)
+        assert agg.contexts == ("c1", "c2")
+        assert agg.decision is None
+        assert agg.failed

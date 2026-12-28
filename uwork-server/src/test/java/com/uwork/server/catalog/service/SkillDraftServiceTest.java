@@ -96,7 +96,9 @@ class SkillDraftServiceTest {
         assertThat(inserted.getValue().kind()).isEqualTo("skill");
         assertThat(inserted.getValue().status()).isEqualTo("draft");
         assertThat(inserted.getValue().displayName()).isEqualTo("演示技能");
-        assertThat(inserted.getValue().name()).isEqualTo("演示技能");
+        assertThat(inserted.getValue().name()).isEqualTo("my-skill");
+        assertThat(inserted.getValue().summary()).isEqualTo("请补充本技能的用途说明");
+        assertThat(result.get("summary")).isEqualTo("请补充本技能的用途说明");
         verify(capabilities).updateCapabilityInfo(id, "演示技能", "data-ai");
         SkillDraftStore.DraftRow row = store.find(id).orElseThrow();
         assertThat(row.updatedBy()).isEqualTo(ACTOR);
@@ -151,6 +153,33 @@ class SkillDraftServiceTest {
     }
 
     @Test
+    void createDraftWithRawRejectsMissingFrontmatterOrName() {
+        assertThatThrownBy(() -> service.createDraft(ACTOR, "# 无 frontmatter\n", null, null, null))
+                .isInstanceOfSatisfying(ApiException.class, e ->
+                        assertThat(e.code()).isEqualTo(ApiError.CAPABILITY_SKILL_MD_INVALID));
+        assertThatThrownBy(() -> service.createDraft(
+                ACTOR, "---\ndescription: 仅描述\n---\n# 无名字\n", null, null, null))
+                .isInstanceOfSatisfying(ApiException.class, e ->
+                        assertThat(e.code()).isEqualTo(ApiError.CAPABILITY_SKILL_MD_INVALID));
+        verify(capabilities, never()).insertCapability(any());
+    }
+
+    @Test
+    void createDraftWithRawRejectsOverlongNameOrDisplayName() {
+        String overlong = "a".repeat(129);
+        assertThatThrownBy(() -> service.createDraft(
+                ACTOR, "---\nname: " + overlong + "\ndescription: 描述\n---\n", null, null, null))
+                .isInstanceOfSatisfying(ApiException.class, e ->
+                        assertThat(e.code()).isEqualTo(ApiError.CAPABILITY_SKILL_MD_INVALID));
+        assertThatThrownBy(() -> service.createDraft(
+                ACTOR, "---\nname: ok\ndisplay-name: " + overlong + "\ndescription: 描述\n---\n",
+                null, null, null))
+                .isInstanceOfSatisfying(ApiException.class, e ->
+                        assertThat(e.code()).isEqualTo(ApiError.CAPABILITY_SKILL_MD_INVALID));
+        verify(capabilities, never()).insertCapability(any());
+    }
+
+    @Test
     void importZipStripsCommonWrapperAndKeepsResources() throws IOException {
         when(capabilities.findCapability(anyString())).thenReturn(Optional.empty());
         byte[] zip = zipOf(new LinkedHashMap<>(Map.of(
@@ -196,6 +225,27 @@ class SkillDraftServiceTest {
                 ACTOR, new MockMultipartFile("file", "skill.zip", "application/zip", zip), null, null))
                 .isInstanceOfSatisfying(ApiException.class, e ->
                         assertThat(e.code()).isEqualTo(ApiError.CAPABILITY_SKILL_MD_INVALID));
+    }
+
+    @Test
+    void importZipRejectsOverlongNameOrDisplayName() throws IOException {
+        String overlong = "a".repeat(129);
+        byte[] longName = zipOf(new LinkedHashMap<>(Map.of(
+                "SKILL.md", "---\nname: " + overlong + "\ndescription: 描述\n---\n")));
+        assertThatThrownBy(() -> service.importZip(
+                ACTOR, new MockMultipartFile("file", "skill.zip", "application/zip", longName),
+                null, null))
+                .isInstanceOfSatisfying(ApiException.class, e ->
+                        assertThat(e.code()).isEqualTo(ApiError.CAPABILITY_SKILL_MD_INVALID));
+        byte[] longDisplay = zipOf(new LinkedHashMap<>(Map.of(
+                "SKILL.md",
+                "---\nname: ok\ndisplay-name: " + overlong + "\ndescription: 描述\n---\n")));
+        assertThatThrownBy(() -> service.importZip(
+                ACTOR, new MockMultipartFile("file", "skill.zip", "application/zip", longDisplay),
+                null, null))
+                .isInstanceOfSatisfying(ApiException.class, e ->
+                        assertThat(e.code()).isEqualTo(ApiError.CAPABILITY_SKILL_MD_INVALID));
+        verify(capabilities, never()).insertCapability(any());
     }
 
     @Test
@@ -290,6 +340,25 @@ class SkillDraftServiceTest {
     }
 
     @Test
+    void writeSkillMdRejectsOverlongNameWithoutWriting() {
+        CapabilityDO row = new CapabilityDO(CAPABILITY_ID, "skill", "uwork", "技能创建", "旧", "draft",
+                "manual", null, null, null, null, null, Timestamp.from(Instant.now()),
+                "icon-keep", "old-name", null);
+        when(capabilities.findCapability(CAPABILITY_ID)).thenReturn(Optional.of(row));
+        store.open(CAPABILITY_ID, null, ACTOR);
+        store.write(CAPABILITY_ID, "SKILL.md", validSkillMd());
+
+        String overlong = "a".repeat(129);
+        assertThatThrownBy(() -> service.writeFile(CAPABILITY_ID, "SKILL.md",
+                "---\nname: " + overlong + "\ndescription: 描述\n---\n# 正文\n"))
+                .isInstanceOfSatisfying(ApiException.class, e ->
+                        assertThat(e.code()).isEqualTo(ApiError.CAPABILITY_SKILL_MD_INVALID));
+        assertThat(new String(store.read(CAPABILITY_ID, "SKILL.md"), StandardCharsets.UTF_8))
+                .isEqualTo(validSkillMd());
+        verify(capabilities, never()).updateCapabilityDerived(any(), any(), any());
+    }
+
+    @Test
     void publishManifestUsesOperatorDisplayAndDerivedSummary() throws IOException {
         CapabilityDO row = new CapabilityDO(CAPABILITY_ID, "skill", "uwork", "技能创建", "旧", "draft",
                 "manual", null, null, null, null, null, Timestamp.from(Instant.now()),
@@ -313,6 +382,28 @@ class SkillDraftServiceTest {
                 .contains("\"display_name\":\"技能创建\"")
                 .contains("\"summary\":\"新描述\"");
         assertThat(entries.get("SKILL.md")).contains("name: skill-creator");
+    }
+
+    @Test
+    void publishCarriesCapabilityIconKeyInManifest() throws IOException {
+        CapabilityDO row = new CapabilityDO(CAPABILITY_ID, "skill", "uwork", "周报助手", "汇总", "draft",
+                "manual", null, null, null, null, null, Timestamp.from(Instant.now()),
+                "icon-keep", "report", null);
+        when(capabilities.findCapability(CAPABILITY_ID)).thenReturn(Optional.of(row));
+        store.open(CAPABILITY_ID, null, ACTOR);
+        store.write(CAPABILITY_ID, "SKILL.md", validSkillMd());
+        when(capabilities.listVersions(CAPABILITY_ID, false)).thenReturn(List.of());
+        when(admin.uploadBytes(eq(CAPABILITY_ID), eq("1.0.0"), any()))
+                .thenReturn(versionRow("1.0.0", "draft", "k1"));
+        when(admin.publish(CAPABILITY_ID, "1.0.0"))
+                .thenReturn(versionRow("1.0.0", "published", "k1"));
+
+        service.publish(ACTOR, CAPABILITY_ID, "1.0.0", null);
+
+        ArgumentCaptor<byte[]> bytes = ArgumentCaptor.forClass(byte[].class);
+        verify(admin).uploadBytes(eq(CAPABILITY_ID), eq("1.0.0"), bytes.capture());
+        assertThat(unzip(bytes.getValue()).get("capability.json"))
+                .contains("\"icon_key\":\"icon-keep\"");
     }
 
     @Test

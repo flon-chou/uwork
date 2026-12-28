@@ -55,6 +55,7 @@ public class SkillDraftService {
     private static final long MAX_ENTRY_BYTES = 100L * 1024 * 1024;
     private static final long MAX_TOTAL_UNCOMPRESSED_BYTES = 200L * 1024 * 1024;
     private static final int MAX_ENTRIES = 10_000;
+    private static final int MAX_DECLARED_NAME_LENGTH = 128;
     private static final String SEMVER = "[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.-]+)?";
     private static final Pattern FRONTMATTER_LINE = Pattern.compile("^([\\w-]+):\\s*(.*)$");
 
@@ -99,16 +100,34 @@ public class SkillDraftService {
         requireActor(actor);
         // 原始 SKILL.md 是事实源，保留原文不 trim；仅用空白判定走占位生成
         String raw = skillMdRaw == null || skillMdRaw.isBlank() ? null : skillMdRaw;
-        Frontmatter fm = parseFrontmatter(raw);
         String capabilityId = ShortId.next();
-        String resolvedDisplay = firstNonBlank(
-                displayName, fm.displayName(), fm.name(),
-                UNNAMED_DISPLAY_PREFIX + capabilityId.substring(6));
+        Frontmatter fm;
+        String resolvedDisplay;
+        String mdContent;
+        if (raw != null) {
+            fm = parseFrontmatter(raw);
+            if (!fm.hasFrontmatter()) {
+                throw skillMdInvalid("SKILL.md 必须以 YAML frontmatter（---）开头");
+            }
+            if (fm.name() == null || fm.name().isBlank()) {
+                throw skillMdInvalid("SKILL.md frontmatter 缺 name 字段");
+            }
+            requireFrontmatterNameLimits(fm);
+            resolvedDisplay = firstNonBlank(
+                    displayName, fm.displayName(), fm.name(),
+                    UNNAMED_DISPLAY_PREFIX + capabilityId.substring(6));
+            mdContent = raw;
+        } else {
+            resolvedDisplay = firstNonBlank(
+                    displayName, UNNAMED_DISPLAY_PREFIX + capabilityId.substring(6));
+            mdContent = placeholderSkillMd(resolvedDisplay, null);
+            // 入库 name/summary 与占位 SKILL.md 同口径（解析回读，避免两处平行定义）
+            fm = parseFrontmatter(mdContent);
+        }
         String summary = trimToNull(fm.description());
         String category = normalizeCategory(categoryCode);
         categories.validateSingle("skill", category, null);
         String resolvedIcon = admin.requireOptionalIconKey(iconKey);
-        String mdContent = raw != null ? raw : placeholderSkillMd(resolvedDisplay, summary);
 
         final String finalDisplay = resolvedDisplay;
         tx.execute(status -> {
@@ -146,6 +165,7 @@ public class SkillDraftService {
         if (fm.name() == null || fm.name().isBlank()) {
             throw skillMdInvalid("SKILL.md frontmatter 缺 name 字段");
         }
+        requireFrontmatterNameLimits(fm);
         String category = normalizeCategory(categoryCode);
         categories.validateSingle("skill", category, null);
         String resolvedIcon = admin.requireOptionalIconKey(iconKey);
@@ -214,9 +234,19 @@ public class SkillDraftService {
         if (content == null) {
             throw new IllegalArgumentException("content 必填");
         }
+        boolean skillMd = SKILL_MD.equals(SkillDraftStore.normalizePath(path));
+        Frontmatter fm = null;
+        if (skillMd) {
+            // 校验先于落盘：超长声明名拒绝时不得覆盖工作区既有文件
+            fm = parseFrontmatter(content);
+            if (fm.hasFrontmatter()) {
+                requireDeclaredNameLimit(fm);
+            }
+        }
         store.write(capabilityId, path, content);
-        if (SKILL_MD.equals(SkillDraftStore.normalizePath(path))) {
-            syncDerivedFromSkillMd(capabilityId, content);
+        if (fm != null && fm.hasFrontmatter()) {
+            capabilities.updateCapabilityDerived(
+                    capabilityId, trimToNull(fm.name()), trimToNull(fm.description()));
         }
         Map<String, Object> view = new LinkedHashMap<>();
         view.put("path", path);
@@ -366,8 +396,8 @@ public class SkillDraftService {
             extras.put(file.path(), store.read(capabilityId, file.path()));
         }
         byte[] packageBytes = packageBuilder.skill(
-                capabilityId, version, displayName, fm.description(), null, null, List.of(),
-                skillMd, extras);
+                capabilityId, version, displayName, fm.description(), capability.iconKey(), null,
+                List.of(), skillMd, extras);
         CapabilityVersionDO uploaded = admin.uploadBytes(capabilityId, version, packageBytes);
         try {
             admin.publish(capabilityId, version);
@@ -543,18 +573,20 @@ public class SkillDraftService {
         }
     }
 
-    /** 保存 SKILL.md 时刷新派生 name/summary（镜像语义：缺 description 即清空派生摘要）；
-     * 运营展示字段与 summary_override 不受影响。 */
-    private void syncDerivedFromSkillMd(String capabilityId, String content) {
-        Frontmatter fm = parseFrontmatter(content);
-        if (!fm.hasFrontmatter()) {
-            return;
-        }
+    /** 声明名上限（V38；与 ArtifactScanner 同锚，超长拒绝而非落库触发 500）。 */
+    private static void requireDeclaredNameLimit(Frontmatter fm) {
         String name = trimToNull(fm.name());
-        if (name != null && name.length() > 128) {
+        if (name != null && name.length() > MAX_DECLARED_NAME_LENGTH) {
             throw skillMdInvalid("SKILL.md name 超长（须 ≤128 字符）");
         }
-        capabilities.updateCapabilityDerived(capabilityId, name, trimToNull(fm.description()));
+    }
+
+    private static void requireFrontmatterNameLimits(Frontmatter fm) {
+        requireDeclaredNameLimit(fm);
+        String display = trimToNull(fm.displayName());
+        if (display != null && display.length() > MAX_DECLARED_NAME_LENGTH) {
+            throw skillMdInvalid("SKILL.md display-name 超长（须 ≤128 字符）");
+        }
     }
 
     private void requireDraftWorkspace(CapabilityDO capability) {

@@ -360,6 +360,8 @@ class CapabilityAdminServiceTest {
         when(capabilities.findCapabilityForUpdate(CAPABILITY_ID))
                 .thenReturn(Optional.of(capabilityRow("draft")));
         when(capabilities.versionExists(CAPABILITY_ID, "1.0.0")).thenReturn(true);
+        when(scanner.scan(any(), any())).thenReturn(
+                new ArtifactScanner.ScanResult(manifestJson(CAPABILITY_ID, "plugin", "1.0.0"), 1, 8, false));
 
         assertThatThrownBy(() -> service.uploadBytes(
                 CAPABILITY_ID, "1.0.0", new byte[] {1, 2, 3}))
@@ -371,6 +373,48 @@ class CapabilityAdminServiceTest {
     }
 
     @Test
+    void uploadBytesRejectsManifestCapabilityIdMismatch() {
+        when(capabilities.findCapability(CAPABILITY_ID))
+                .thenReturn(Optional.of(capabilityRow("draft")));
+        when(scanner.scan(any(), any())).thenReturn(new ArtifactScanner.ScanResult(
+                manifestJson("skbbbbbbbbbb", "plugin", "1.0.0"), 1, 8, false));
+
+        assertThatThrownBy(() -> service.uploadBytes(CAPABILITY_ID, "1.0.0", new byte[] {1, 2, 3}))
+                .isInstanceOfSatisfying(ApiException.class, e ->
+                        assertThat(e.code()).isEqualTo(ApiError.CAPABILITY_MANIFEST_INVALID));
+        verify(storage, never()).put(any(), any());
+        verify(capabilities, never()).insertVersion(any());
+    }
+
+    @Test
+    void uploadBytesRejectsManifestVersionMismatch() {
+        when(capabilities.findCapability(CAPABILITY_ID))
+                .thenReturn(Optional.of(capabilityRow("draft")));
+        when(scanner.scan(any(), any())).thenReturn(new ArtifactScanner.ScanResult(
+                manifestJson(CAPABILITY_ID, "plugin", "2.0.0"), 1, 8, false));
+
+        assertThatThrownBy(() -> service.uploadBytes(CAPABILITY_ID, "1.0.0", new byte[] {1, 2, 3}))
+                .isInstanceOfSatisfying(ApiException.class, e ->
+                        assertThat(e.code()).isEqualTo(ApiError.CAPABILITY_MANIFEST_INVALID));
+        verify(storage, never()).put(any(), any());
+        verify(capabilities, never()).insertVersion(any());
+    }
+
+    @Test
+    void uploadBytesRejectsManifestKindMismatch() {
+        when(capabilities.findCapability(CAPABILITY_ID))
+                .thenReturn(Optional.of(capabilityRow("draft")));
+        when(scanner.scan(any(), any())).thenReturn(new ArtifactScanner.ScanResult(
+                manifestJson(CAPABILITY_ID, "skill", "1.0.0"), 1, 8, false));
+
+        assertThatThrownBy(() -> service.uploadBytes(CAPABILITY_ID, "1.0.0", new byte[] {1, 2, 3}))
+                .isInstanceOfSatisfying(ApiException.class, e ->
+                        assertThat(e.code()).isEqualTo(ApiError.CAPABILITY_MANIFEST_INVALID));
+        verify(storage, never()).put(any(), any());
+        verify(capabilities, never()).insertVersion(any());
+    }
+
+    @Test
     void uploadInsertFailureCompensatesArchiveAfterRollback() throws Exception {
         when(capabilities.findCapability(CAPABILITY_ID))
                 .thenReturn(Optional.of(capabilityRow("draft")));
@@ -378,7 +422,7 @@ class CapabilityAdminServiceTest {
                 .thenReturn(Optional.of(capabilityRow("draft")));
         when(capabilities.versionExists(CAPABILITY_ID, "1.0.0")).thenReturn(false);
         when(scanner.scan(any(), any())).thenReturn(
-                new ArtifactScanner.ScanResult("{}", 1, 8, false));
+                new ArtifactScanner.ScanResult(manifestJson(CAPABILITY_ID, "plugin", "1.0.0"), 1, 8, false));
         when(signer.signDigest(any())).thenReturn("sig");
         when(storage.put(any(), any())).thenReturn("artifact/v1.zip");
         doThrow(new IllegalStateException("db down")).when(capabilities).insertVersion(any());
@@ -445,6 +489,11 @@ class CapabilityAdminServiceTest {
         order.verify(platformTx).commit(org.mockito.ArgumentMatchers.isNull());  // 探针事务提交
     }
 
+    private static String manifestJson(String capabilityId, String kind, String version) {
+        return "{\"capability_id\":\"" + capabilityId + "\",\"kind\":\"" + kind
+                + "\",\"version\":\"" + version + "\",\"display_name\":\"原名称\"}";
+    }
+
     private void stubSuccessfulUpload() throws Exception {
         when(capabilities.findCapability(CAPABILITY_ID))
                 .thenReturn(Optional.of(capabilityRow("draft")));
@@ -452,7 +501,7 @@ class CapabilityAdminServiceTest {
                 .thenReturn(Optional.of(capabilityRow("draft")));
         when(capabilities.versionExists(CAPABILITY_ID, "1.0.0")).thenReturn(false);
         when(scanner.scan(any(), any())).thenReturn(
-                new ArtifactScanner.ScanResult("{}", 1, 8, false));
+                new ArtifactScanner.ScanResult(manifestJson(CAPABILITY_ID, "plugin", "1.0.0"), 1, 8, false));
         when(signer.signDigest(any())).thenReturn("sig");
         when(storage.put(any(), any())).thenReturn("artifact/v1.zip");
     }

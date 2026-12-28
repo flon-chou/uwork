@@ -166,6 +166,7 @@ public class CapabilityAdminService {
         String sha256 = DigestUtil.sha256Hex(bytes);
         // 三分类在扫描内（缺清单/字段非法/含符号链接；深路径与尺寸阈值按参数非法拒绝）
         ArtifactScanner.ScanResult scan = scanner.scan(bytes, capability.kind());
+        verifyManifestIdentity(capability, version, scan.capabilityJson());
         String signature = signer.signDigest(sha256);
         // m1：落盘键经引用带出事务回调——commit 异常时回调已返回，仍需按同一键补偿
         java.util.concurrent.atomic.AtomicReference<String> storedArchive =
@@ -232,6 +233,43 @@ public class CapabilityAdminService {
             compensateArchive(capabilityId, version, storedArchive.get());
             throw e;
         }
+    }
+
+    /** 上传身份校验：制品清单 capability_id/version/kind 须与目标一致，防错包落入他能力。 */
+    private void verifyManifestIdentity(
+            CapabilityDO capability, String version, String manifestJson) {
+        JsonNode manifest;
+        try {
+            manifest = mapper.readTree(manifestJson);
+        } catch (Exception e) {
+            throw manifestInvalid("capability.json 不是合法 JSON");
+        }
+        if (!manifest.isObject()) {
+            throw manifestInvalid("capability.json 必须是 JSON 对象");
+        }
+        String manifestId = textual(manifest, "capability_id");
+        if (!capability.capabilityId().equals(manifestId)) {
+            throw manifestInvalid("capability.json capability_id 与目标能力不一致：" + manifestId);
+        }
+        String manifestVersion = textual(manifest, "version");
+        if (!version.equals(manifestVersion)) {
+            throw manifestInvalid("capability.json version 与上传版本不一致：" + manifestVersion);
+        }
+        String manifestKind = textual(manifest, "kind");
+        if (!capability.kind().equals(manifestKind)) {
+            throw manifestInvalid("capability.json kind 与目标能力不一致：" + manifestKind);
+        }
+    }
+
+    private static String textual(JsonNode root, String field) {
+        JsonNode node = root.path(field);
+        return node.isTextual() ? node.asString() : "";
+    }
+
+    private static ApiException manifestInvalid(String reason) {
+        return new ApiException(
+                ApiError.CAPABILITY_MANIFEST_INVALID, HttpStatus.BAD_REQUEST,
+                "制品清单非法：" + reason);
     }
 
     /**

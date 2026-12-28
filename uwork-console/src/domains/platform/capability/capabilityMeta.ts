@@ -1,6 +1,11 @@
 import type {ReactNode} from 'react';
 import {capabilityDefaultIconNode} from '@/components/capability/CapabilityDefaultIcon';
-import type {Capability, CapabilityKind, CapabilityVersion} from '@/api/catalog';
+import type {
+  Capability,
+  CapabilityKind,
+  CapabilityStatus,
+  CapabilityVersion,
+} from '@/api/catalog';
 
 export type CapabilityTab = 'plugins' | 'skills' | 'connectors';
 
@@ -60,4 +65,91 @@ export function capabilityIconBinding(capability: Capability) {
     sourceType: capability.source_type,
     kind: capability.kind,
   };
+}
+
+/** 操作门禁结论：禁用必须带原因，供按钮 Tooltip 展示。 */
+export interface CapabilityGate {
+  allowed: boolean;
+  reason: string | null;
+}
+
+function allow(): CapabilityGate {
+  return {allowed: true, reason: null};
+}
+
+function deny(reason: string): CapabilityGate {
+  return {allowed: false, reason};
+}
+
+/** 操作 gating 单源（卡片/抽屉/编辑器/版本弹窗共用；状态规则只在此维护）。 */
+export function canEditContent(
+  status: CapabilityStatus,
+  kind: CapabilityKind,
+  _hasDraft = false,
+): CapabilityGate {
+  if (status === 'retired') {
+    if (kind === 'skill') return deny('该技能已下架，不能编辑或发布草稿');
+    if (kind === 'connector') return deny('该连接器已下架，不能编辑连接');
+    return deny('该插件已下架，不能上传新版');
+  }
+  return allow();
+}
+
+export function canEditInfo(
+  _status: CapabilityStatus,
+  _kind: CapabilityKind,
+  _hasDraft = false,
+): CapabilityGate {
+  return allow();
+}
+
+export function canUploadVersion(
+  status: CapabilityStatus,
+  kind: CapabilityKind,
+  _hasDraft = false,
+): CapabilityGate {
+  return status === 'retired'
+    ? deny(`该${capabilityMeta(kind).label}已下架，不能上传新版`)
+    : allow();
+}
+
+export function canPublish(
+  status: CapabilityStatus,
+  kind: CapabilityKind,
+  hasDraft: boolean,
+): CapabilityGate {
+  if (status === 'retired') {
+    return deny(`该${capabilityMeta(kind).label}已下架，不能发布草稿`);
+  }
+  if (!hasDraft) {
+    return deny('暂无可发布的草稿版本');
+  }
+  return allow();
+}
+
+export function canRetire(
+  status: CapabilityStatus,
+  kind: CapabilityKind,
+  _hasDraft = false,
+): CapabilityGate {
+  const label = capabilityMeta(kind).label;
+  if (status === 'published') return allow();
+  if (status === 'retired') return deny(`该${label}已下架，无需重复下架`);
+  return deny(`该${label}尚未发布，无法下架`);
+}
+
+export function canDelete(
+  status: CapabilityStatus,
+  _kind: CapabilityKind,
+  _hasDraft = false,
+): CapabilityGate {
+  return status === 'published' ? deny('含已发布版本，须先下架再删除') : allow();
+}
+
+export function canRefreshUpstream(
+  status: CapabilityStatus,
+  _kind: CapabilityKind,
+  _hasDraft = false,
+): CapabilityGate {
+  return status === 'retired' ? deny('该能力已下架，不能从上游刷新') : allow();
 }

@@ -168,6 +168,14 @@ const api = {
       ipcRenderer.invoke("capabilities:import", input),
     uninstall: (capabilityId: string) =>
       ipcRenderer.invoke("capabilities:uninstall", capabilityId),
+    orphans: () => ipcRenderer.invoke("capabilities:orphans"),
+    cleanupOrphans: (input: {
+      capability_ids: string[];
+      confirmed: boolean;
+      scope?: "device" | "account";
+    }) => ipcRenderer.invoke("capabilities:cleanupOrphans", input),
+    rollback: (capabilityId: string, version: string) =>
+      ipcRenderer.invoke("capabilities:rollback", capabilityId, version),
     setEnabled: (capabilityId: string, enabled: boolean, spaceId?: string | null) =>
       ipcRenderer.invoke("capabilities:setEnabled", capabilityId, enabled, spaceId ?? null),
     // D10a：能力资产图标（主进程持登录态取图标资产 → 数据 URL；失败回退 null）

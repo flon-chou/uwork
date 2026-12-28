@@ -37,6 +37,7 @@ from uwork_kernel.installer.guard import KIND_ENTRY_FILES, MANIFEST_FILENAME
 
 CAPABILITY_REFERENCE_UNAVAILABLE = "CAPABILITY_REFERENCE_UNAVAILABLE"  # §3.9 登记复用（409）
 CONTENT_MAX_BYTES = 256 * 1024  # 与服务端 C1/C2 制品内容读上限同口径
+VERSIONS_DIRNAME = ".uwork-versions"
 _FRONTMATTER_RE = re.compile(r"^---\s*\n(.*?)\n---", re.DOTALL)
 # 只读 SKILL.md 头部（frontmatter 必在文首；避免为取描述整读大文件）
 _HEAD_BYTES = 8192
@@ -155,17 +156,43 @@ def _connector_credential_keys(directory: Path) -> list[dict[str, object]]:
     return rows
 
 
-def _plugin_components(directory: Path) -> list[dict[str, str]]:
-    """插件标准容器组件清单（§3.20.1：skills/＋mcp.json 固定位发现；异常上抛由调用方收敛）。"""
-    return [
-        {
-            "capability_id": component_capability_id(decl.kind, decl.name),
+def _plugin_components(directory: Path) -> list[dict[str, object]]:
+    """插件标准容器组件清单（§3.20.1：固定位共享提取件＋com.uwork/hooks 绑定件）。"""
+    rows: list[dict[str, object]] = []
+    for decl in discover_components(directory):
+        extracted = decl.kind in EXTRACTED_KINDS
+        rows.append({
+            "capability_id": (
+                component_capability_id(decl.kind, decl.name) if extracted else ""),
             "kind": decl.kind,
             "version": decl.version,
-        }
-        for decl in discover_components(directory)
-        if decl.kind in EXTRACTED_KINDS
-    ]
+            "name": decl.name,
+            "display_name": decl.name,
+            "path": decl.path,
+            "binding": not extracted,
+        })
+    return rows
+
+
+def _archived_versions(origin: str, directory: Path) -> list[str]:
+    """自定义能力留档版本清单（.uwork-versions/*.zip；非自定义/无留档为空）。"""
+    if origin != "custom":
+        return []
+    versions_dir = directory / VERSIONS_DIRNAME
+    if not versions_dir.is_dir():
+        return []
+
+    def _key(version: str) -> tuple[tuple[int, ...], str]:
+        parts: list[int] = []
+        for part in version.split("."):
+            try:
+                parts.append(int(part))
+            except ValueError:
+                parts.append(0)
+        return tuple(parts), version
+
+    return sorted((path.stem for path in versions_dir.glob("*.zip")),
+                  key=_key, reverse=True)
 
 
 def _unavailable() -> InstallError:
@@ -205,11 +232,12 @@ def installed_detail_view(installer: CapabilityInstaller,
         display = _display_fields(manifest, directory, capability_id, kind)
         text, truncated = _entry_content(directory, KIND_ENTRY_FILES[kind])
         credential_keys: list[dict[str, object]] = []
-        components: list[dict[str, str]] = []
+        components: list[dict[str, object]] = []
         if kind == "connector":
             credential_keys = _connector_credential_keys(directory)
         elif kind == "plugin":
             components = _plugin_components(directory)
+        versions = _archived_versions(str(row["origin"]), directory)
     except (OSError, ValueError, ConnectorError, PluginManifestError):
         raise _unavailable() from None
     return {
@@ -223,6 +251,7 @@ def installed_detail_view(installer: CapabilityInstaller,
             "filename": KIND_ENTRY_FILES[kind], "text": text, "truncated": truncated},
         "credential_keys": credential_keys,
         "components": components,
+        "versions": versions,
     }
 
 

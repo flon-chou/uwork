@@ -83,11 +83,17 @@ export interface InstalledCredentialKey {
   is_secret: boolean;
 }
 
-/** 插件组件声明（plugin.json；安装期已校验结构）。 */
+/** 插件组件声明（标准容器固定位提取件＋com.uwork/hooks 插件绑定件）。 */
 export interface InstalledPluginComponent {
   capability_id: string;
   kind: string;
   version: string;
+  /** 声明名/显示名（缺失时回退 capability_id）。 */
+  name?: string;
+  display_name?: string;
+  path?: string;
+  /** true＝插件绑定件（命令/子代理/CLI/hooks，不提取）；false＝共享提取件。 */
+  binding?: boolean;
 }
 
 /** 已安装详情（C7：内核 GET /v1/capabilities/{id}/detail，内容读本地安装目录）。 */
@@ -104,6 +110,8 @@ export interface InstalledCapabilityDetail {
   content: { filename: string; text: string; truncated: boolean };
   credential_keys: InstalledCredentialKey[];
   components: InstalledPluginComponent[];
+  /** 自定义能力留档版本（.uwork-versions；新版本在前）。 */
+  versions?: string[];
 }
 
 export function useInstalledCapabilityDetail(capabilityId: string | null) {

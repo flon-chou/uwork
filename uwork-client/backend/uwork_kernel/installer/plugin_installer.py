@@ -27,12 +27,12 @@ from uwork_kernel.capability.plugin_manifest import (
     component_capability_id,
     discover_components,
 )
-from uwork_kernel.installer.core import CapabilityInstaller, InstallError
-from uwork_kernel.installer.guard import InstallerGuard, satisfies_range, sha256_file
-from uwork_kernel.installer.links_extract import (
+from uwork_kernel.installer.component_archive import (
     ComponentArchiveError,
     build_component_archive,
 )
+from uwork_kernel.installer.core import CapabilityInstaller, InstallError
+from uwork_kernel.installer.guard import InstallerGuard, satisfies_range, sha256_file
 from uwork_kernel.installer.plugin_edges import (
     ComponentClaim,
     InstalledComponentRow,
@@ -41,7 +41,7 @@ from uwork_kernel.installer.plugin_edges import (
 )
 from uwork_kernel.platform.errors import CodeMessageError
 
-LOGGER = logging.getLogger("uwork_kernel.installer.links")
+LOGGER = logging.getLogger("uwork_kernel.installer.plugin_installer")
 
 
 class PluginInstallError(CodeMessageError):

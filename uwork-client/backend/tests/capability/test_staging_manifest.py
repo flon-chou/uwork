@@ -44,6 +44,16 @@ def test_plugin_bindings_include_com_uwork_commands_and_agents() -> None:
     assert items == ({"label": "组件绑定", "values": bindings},)
 
 
+def test_plugin_bindings_include_cli_and_hooks() -> None:
+    entries = (
+        "com.uwork/cli/cli.json",
+        "hooks.json",
+        "skills/greet/SKILL.md",
+    )
+    contents = {"hooks.json": b"{}"}
+    assert plugin_bindings(contents, entries) == ["cli", "skill:greet", "hooks"]
+
+
 def test_scan_payload_rejects_plaintext_secret() -> None:
     import pytest
 

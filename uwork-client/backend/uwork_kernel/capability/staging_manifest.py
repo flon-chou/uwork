@@ -165,7 +165,7 @@ def connector_items(payload: dict[str, object]) -> list[dict[str, object]]:
 
 
 def plugin_bindings(contents: dict[str, bytes], entries: tuple[str, ...]) -> list[str]:
-    """标准容器组件绑定披露（skills/＋mcp.json＋com.uwork 命令/子代理；零正文）。"""
+    """标准容器组件绑定披露（skills/＋mcp.json＋com.uwork 命令/子代理/CLI＋hooks；零正文）。"""
     bindings: list[str] = []
     for name in entries:
         parts = PurePosixPath(name).parts
@@ -180,6 +180,10 @@ def plugin_bindings(contents: dict[str, bytes], entries: tuple[str, ...]) -> lis
             kind = "command" if parts[1] == "commands" else "agent"
             rel = PurePosixPath(*parts[2:]).as_posix()[:-3]
             bindings.append(f"{kind}:{rel}")
+        elif name == "com.uwork/cli/cli.json":
+            bindings.append("cli")
+    if "hooks.json" in contents:
+        bindings.append("hooks")
     raw = contents.get("mcp.json")
     if raw is not None:
         try:

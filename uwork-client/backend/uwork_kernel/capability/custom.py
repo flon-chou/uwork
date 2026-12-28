@@ -22,6 +22,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
 
+from uwork_kernel.capability.installed import VERSIONS_DIRNAME
 from uwork_kernel.capability.staging import (
     CAPABILITY_CONFIRM_REQUIRED,
     CAPABILITY_CUSTOM_INVALID,
@@ -45,10 +46,9 @@ from uwork_kernel.installer.guard import (
     InstallerGuard,
     sha256_file,
 )
-from uwork_kernel.installer.links import PluginInstaller
+from uwork_kernel.installer.plugin_installer import PluginInstaller
 
 _SHORT_ID_ALPHABET = "abcdefghijklmnopqrstuvwxyz234567"
-VERSIONS_DIRNAME = ".uwork-versions"
 
 
 @dataclass(frozen=True)

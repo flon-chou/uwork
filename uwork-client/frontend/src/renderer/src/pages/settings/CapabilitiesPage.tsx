@@ -28,6 +28,7 @@ import ConnectorAuthorizationModal, {
   statusText,
   type SecretConnectorRow,
 } from "./ConnectorAuthorizationModal";
+import OrphanCleanupModal from "./OrphanCleanupModal";
 
 type CapabilityKind = "plugin" | "skill" | "connector";
 
@@ -60,6 +61,23 @@ export function uninstallImpact(references: InstalledCapability["references"]): 
   }
   lines.push("云端启用偏好中的该 ID 按未安装/已失效收敛，不静默装配");
   return lines;
+}
+
+/** 卸载响应组件去向（§3.9：kept_components 保留 / orphaned_components 孤儿，未自动删除）。 */
+export interface UninstallOutcome {
+  kept: string[];
+  orphaned: string[];
+}
+
+export function uninstallOutcome(body: Record<string, unknown>): UninstallOutcome {
+  const read = (value: unknown): string[] =>
+    Array.isArray(value)
+      ? value.filter((item): item is string => typeof item === "string")
+      : [];
+  return {
+    kept: read(body.kept_components),
+    orphaned: read(body.orphaned_components),
+  };
 }
 
 /**
@@ -128,6 +146,7 @@ export function CapabilitiesPage() {
   const [kind, setKind] = useState<CapabilityKind>("plugin");
   const [search, setSearch] = useState("");
   const [authFor, setAuthFor] = useState<InstalledCapability | null>(null);
+  const [orphanOpen, setOrphanOpen] = useState(false);
   const [updating, setUpdating] = useState<string | null>(null);
   // 展示元数据来源：市场（已发布能力）列表——D11 按 capability_id 合并（图标键/名称/摘要同源）
   const market = useCapabilityMarket(kind);
@@ -177,6 +196,25 @@ export function CapabilitiesPage() {
           message.success("已卸载");
           invalidate();
           refreshSecrets();
+          const outcome = uninstallOutcome(result.body);
+          if (outcome.kept.length > 0 || outcome.orphaned.length > 0) {
+            modal.info({
+              title: "卸载完成 · 组件去向",
+              content: (
+                <div>
+                  {outcome.kept.length > 0 && (
+                    <p>保留组件（仍有引用或独立启用）：{outcome.kept.join("、")}</p>
+                  )}
+                  {outcome.orphaned.length > 0 && (
+                    <p>
+                      孤儿组件（已无引用，未自动删除，可在「清理孤儿」中确认清理）：
+                      {outcome.orphaned.join("、")}
+                    </p>
+                  )}
+                </div>
+              ),
+            });
+          }
         } else {
           message.error(
             String((result.body as { detail?: string }).detail ?? "卸载失败，请重试"));
@@ -239,6 +277,7 @@ export function CapabilitiesPage() {
                     value={search}
                     onChange={(event) => setSearch(event.target.value)}
                   />
+                  <Button onClick={() => setOrphanOpen(true)}>清理孤儿</Button>
                   <Button icon={<PlusOutlined aria-hidden />} onClick={() => navigate("/capabilities")}>
                     添加
                   </Button>
@@ -348,6 +387,14 @@ export function CapabilitiesPage() {
           )}
         </SettingsQueryState>
       </SettingsCard>
+      <OrphanCleanupModal
+        open={orphanOpen}
+        onClose={() => setOrphanOpen(false)}
+        onCleaned={() => {
+          invalidate();
+          refreshSecrets();
+        }}
+      />
     </SettingsSections>
   );
 }

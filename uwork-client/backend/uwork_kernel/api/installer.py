@@ -49,7 +49,7 @@ from uwork_kernel.installer.guard import (
     GuardViolation,
     InstallerGuard,
 )
-from uwork_kernel.installer.links import PluginInstaller, PluginInstallError
+from uwork_kernel.installer.plugin_installer import PluginInstaller, PluginInstallError
 from uwork_kernel.installer.recover import reconcile
 from uwork_kernel.installer.views import list_operations_view, uninstall_impact_view
 

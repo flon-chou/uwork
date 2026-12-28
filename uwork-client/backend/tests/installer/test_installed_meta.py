@@ -28,7 +28,7 @@ from uwork_kernel.capability.installed import (
 )
 from uwork_kernel.capability.plugin_manifest import component_capability_id
 from uwork_kernel.installer.core import CapabilityInstaller
-from uwork_kernel.installer.links import PluginInstaller
+from uwork_kernel.installer.plugin_installer import PluginInstaller
 
 SKILL_ID = "skillaaaaaa2"
 CONNECTOR_ID = "connaaaaaaa2"
@@ -306,7 +306,53 @@ def test_detail_plugin_lists_declared_components(tmp_path: Path) -> None:
     assert status == 200, body
     assert body["components"] == [{
         "capability_id": component_capability_id("skill", "greet"),
-        "kind": "skill", "version": "1.0.0"}]
+        "kind": "skill", "version": "1.0.0", "name": "greet",
+        "display_name": "greet", "path": "skills/greet", "binding": False,
+    }]
+    assert body["versions"] == []
+
+
+def test_detail_plugin_lists_binding_components_and_custom_versions(
+    tmp_path: Path,
+) -> None:
+    from uwork_kernel.api.installer import build_installer_router
+    from uwork_kernel.platform.db import init_databases
+
+    data_root = tmp_path / "data-root"
+    data_root.mkdir()
+    account_dir = data_root / "accounts" / "qz4m2xk7ab3c"
+    init_databases(account_dir)
+    installer = CapabilityInstaller(
+        data_root, scope="account", account_dir=account_dir)
+    archive = _archive(tmp_path / "plugin.zip", {
+        "capability.json": _manifest(PLUGIN_ID, "plugin"),
+        "plugin.json": json.dumps({
+            "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+            "name": "demo-plugin",
+        }).encode(),
+        "skills/greet/SKILL.md": b"---\nname: greet\ndescription: d\n---\nv1\n",
+        "com.uwork/commands/status.md": (
+            "---\ndescription: 状态\n---\n状态正文\n").encode(),
+        "com.uwork/agents/reviewer.md": (
+            "---\ndescription: 审阅\n---\n你是审阅者。\n").encode(),
+    })
+    PluginInstaller(installer).install_plugin(archive, PLUGIN_ID, "custom")
+    versions = account_dir / "capabilities" / "plugins" / PLUGIN_ID / ".uwork-versions"
+    versions.mkdir()
+    (versions / "1.0.0.zip").write_bytes(b"v1")
+    (versions / "1.0.1.zip").write_bytes(b"v2")
+    app = FastAPI()
+    app.include_router(build_installer_router(data_root, account_dir=account_dir))
+    resp = TestClient(app).get(f"/v1/capabilities/{PLUGIN_ID}/detail?scope=account")
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    by_kind = {(c["kind"], c["display_name"]): c for c in body["components"]}
+    assert ("command", "status") in by_kind
+    assert by_kind[("command", "status")]["binding"] is True
+    assert by_kind[("command", "status")]["capability_id"] == ""
+    assert ("agent", "reviewer") in by_kind
+    assert ("skill", "greet") in by_kind and by_kind[("skill", "greet")]["binding"] is False
+    assert body["versions"] == ["1.0.1", "1.0.0"]
 
 
 def test_detail_not_installed_returns_404(tmp_path: Path) -> None:

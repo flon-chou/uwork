@@ -449,4 +449,68 @@ export function registerCapabilitiesIpc(): void {
       return result;
     },
   );
+
+  // 孤儿组件清单（§3.9/§3.18）：device＋account 两域合并，逐项附 scope 供清理分组
+  ipcMain.handle("capabilities:orphans", async (): Promise<IpcResult> => {
+    if (activeAccountId() === null) return { status: 401, body: { detail: "未登录" } };
+    const [device, account] = await Promise.all([
+      kernelTicketJson("/v1/capabilities/orphans?scope=device"),
+      kernelTicketJson("/v1/capabilities/orphans?scope=account"),
+    ]);
+    if (device.status !== 200 && account.status !== 200) {
+      const failed = device.status !== 200 ? device : account;
+      return { status: failed.status, body: { detail: "孤儿组件清单读取失败" } };
+    }
+    const withScope = (rows: unknown, scope: "device" | "account"): Record<string, unknown>[] =>
+      (Array.isArray(rows) ? rows : []).flatMap((item) => (
+        typeof item === "object" && item !== null && !Array.isArray(item)
+          ? [{ ...(item as Record<string, unknown>), scope }]
+          : []));
+    return {
+      status: 200,
+      body: {
+        orphans: [
+          ...withScope(device.body.orphans, "device"),
+          ...withScope(account.body.orphans, "account"),
+        ],
+      },
+    };
+  });
+
+  // 孤儿清理（§3.9/§3.18：确认后按 scope 清理；执行前内核重扫非孤儿拒）
+  ipcMain.handle("capabilities:cleanupOrphans", async (_e, input: unknown): Promise<IpcResult> => {
+    if (activeAccountId() === null) return { status: 401, body: { detail: "未登录" } };
+    const source = (typeof input === "object" && input !== null ? input : {}) as Record<string, unknown>;
+    const ids = Array.isArray(source.capability_ids)
+      ? source.capability_ids.filter((item): item is string => typeof item === "string" && item !== "")
+      : [];
+    if (ids.length === 0) return { status: 422, body: { detail: "未选择孤儿组件" } };
+    const scope = source.scope === "account" ? "account" : "device";
+    return kernelTicketJson("/v1/capabilities/cleanup-orphans", {
+      capability_ids: ids,
+      confirmed: source.confirmed === true,
+      scope,
+    });
+  });
+
+  // 自定义能力回滚（§3.12.3/§3.18：以旧版内容产生新版本）
+  ipcMain.handle(
+    "capabilities:rollback",
+    async (_e, capabilityId: string, version: string): Promise<IpcResult> => {
+      const accountId = activeAccountId();
+      if (accountId === null) return { status: 401, body: { detail: "未登录" } };
+      if (typeof capabilityId !== "string" || capabilityId === ""
+        || typeof version !== "string" || version === "") {
+        return { status: 422, body: { detail: "回滚参数非法" } };
+      }
+      const result = await kernelTicketJson(
+        `/v1/capabilities/${encodeURIComponent(capabilityId)}/rollback`,
+        { version },
+      );
+      if (result.status >= 200 && result.status < 300) {
+        await refreshManagedBinForAccount(accountId);
+      }
+      return result;
+    },
+  );
 }

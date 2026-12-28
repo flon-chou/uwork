@@ -392,6 +392,13 @@ interface UworkBridge {
     import: (input: {archive_path: string; kind: string; display_name?: string}) =>
       Promise<AuthCallResult>;
     uninstall: (capabilityId: string) => Promise<AuthCallResult>;
+    orphans: () => Promise<AuthCallResult>;
+    cleanupOrphans: (input: {
+      capability_ids: string[];
+      confirmed: boolean;
+      scope?: "device" | "account";
+    }) => Promise<AuthCallResult>;
+    rollback: (capabilityId: string, version: string) => Promise<AuthCallResult>;
     setEnabled: (capabilityId: string, enabled: boolean, spaceId?: string | null) => Promise<AuthCallResult>;
     // D10a：能力资产图标数据 URL（主进程持登录态取资产；失败回退 null → 类型默认图标）
     iconDataUrl: (iconKey: string) => Promise<string | null>;

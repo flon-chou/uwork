@@ -13,7 +13,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from uwork_kernel.capability.plugin_manifest import component_capability_id
 from uwork_kernel.installer.core import CapabilityInstaller
 from uwork_kernel.installer.guard import sha256_file
-from uwork_kernel.installer.links import PluginInstaller
+from uwork_kernel.installer.plugin_installer import PluginInstaller
 from uwork_kernel.installer.recover import reconcile
 from uwork_kernel.platform.db import init_databases
 

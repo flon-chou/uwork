@@ -91,7 +91,7 @@ description: 当用户想创建、定制或修改插件、技能或连接器组�
 1. 先写 `skills/` 下每个技能的 `SKILL.md` 和 `references/` 资料，把用户提供的素材放进对应技能的 `references/`，并在技能正文里按相对路径引用。
 2. 再写 `plugin.json`（标准闭包：`$schema` 必须为 1.1.0 规范标识，`name` 用英文 kebab-case，`displayName` 用用户语言，`version`、`description` 等按模板填写）。
 3. 最后按第 3 步结论写 `mcp.json`（只放真实可加载的 server）或 `extensions.com.uwork.setup_guide`（只有配置页时）。
-4. 如用户明确需要，写 `com.uwork/commands/*.md` 或 `com.uwork/agents/*.md`，并在 `extensions.com.uwork.commands` / `extensions.com.uwork.agents` 声明去 `.md` 的文件名清单；当前版本尚未提供命令/子代理运行时，向用户如实说明这一点。
+4. 如用户明确需要，写 `com.uwork/commands/*.md` 或 `com.uwork/agents/*.md`，并在 `extensions.com.uwork.commands` / `extensions.com.uwork.agents` 声明去 `.md` 的文件名清单；导入并启用插件后，命令可用 `/插件名:命令名` 调用，子代理可在团队协作中派发。CLI 组件（`com.uwork/cli/`）的凭证授权界面尚未提供，带凭证的 CLI 暂不建议起草。
 5. 写一份简洁的 `README.md`（用途、适合谁、技能一览、连接器说明）。
 
 写完后做一次自检：`plugin.json` 缺 `$schema`/`name` 非法/技能 `name` 与目录不同名/技能缺 `description`/`mcp.json` server 缺 `type` 都会导致导入被拒；`env`/`headers` 里不能有任何明文凭证；草稿里不能有 `capability.json`。

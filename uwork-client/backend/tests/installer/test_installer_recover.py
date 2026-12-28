@@ -27,7 +27,7 @@ from fastapi.testclient import TestClient
 
 from uwork_kernel.api.installer import build_installer_router
 from uwork_kernel.installer.core import CapabilityInstaller
-from uwork_kernel.installer.links import PluginInstaller
+from uwork_kernel.installer.plugin_installer import PluginInstaller
 from uwork_kernel.installer.recover import reconcile
 
 CID = "skillaaaa222"

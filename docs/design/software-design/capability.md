@@ -136,7 +136,7 @@
 
 ## 3.4 无链接与所有权（references_json）
 
-- **无链接机器**：插件目录不建 `links/`、不创建符号链接/目录联接/复制副本；原「插件目录内链接 → 固定目录实体」方案与 Windows 复制+mapping 降级已整体退役（2026-12-28 裁定：注销 links.py 建链/自检/逃逸与补装冲突协商能力）。
+- **无链接机器**：插件目录不建 `links/`、不创建符号链接/目录联接/复制副本；原「插件目录内链接 → 固定目录实体」方案与 Windows 复制+mapping 降级已整体退役（2026-12-28 裁定：注销旧链接安装器的建链/自检/逃逸与补装冲突协商能力）。
 - **所有权载体**：组件实体只在固定目录；组件安装行 `references_json` 的引用边 `{kind: plugin|expert|direct, ref_id, account_id, compat_range}` 是唯一所有权登记。插件安装写 `kind=plugin` 边（含 `account_id` 与 `compat_range`），卸载按 `account_id` 释放对应边；`direct`/`expert` 边独立保留。
 - **Agent 读取路径**：仍只有 §3.1.1 的固定目录；插件详情页与卸载去向确认均从标准容器目录＋引用边推导，不依赖任何链接。
 - **固定目录纯净性**：固定目录内禁止出现任何链接（§3.6③ 保留不变量）。
@@ -453,13 +453,13 @@
 | 方法 | 路径 | 语义 |
 |---|---|---|
 | GET | `/v1/capabilities` | 本地安装清单（`business_capability_install` 视图：id/版本/origin/status/引用）；响应行 `enabled` 取自本机状态表 `business_capability_state`（§2.7.2/§3.11.1），缺行按启用并幂等初始化，不依赖云端；行增 `display_name`、`name` 与 `summary`（C8，2026-12-04；V38 2026-12-28 增 `name`：读安装目录清单 display_name 缺失回退 capability_id，`name` 取入口声明——skill=SKILL.md frontmatter name、connector/plugin=入口 json name，缺失回退 display_name 不回退能力 ID；summary 优先清单值，技能回退 SKILL.md frontmatter description，插件/连接器留空；与安装记录互校，读盘失败不阻断列表） |
-| GET | `/v1/capabilities/{id}/detail` | **已安装详情（C7，2026-12-04）**：name/display_name/summary/version/origin/installed_at＋入口文件内容（固定入口文件、大小上限、truncated）＋连接器凭证键态（键名/描述/是否必填/是否已配置，零凭证值）＋插件组件清单；内容一律读本地安装目录（制品不可变 ⇒ 本地≡云端），不依赖云端可达；渲染层经 preload `capabilities.detail`→主进程 IPC `capabilities:detail` 消费（C9，沿用能力桥票据口径）；`name` 口径同列表行（V38 2026-12-28） |
+| GET | `/v1/capabilities/{id}/detail` | **已安装详情（C7，2026-12-04；2026-12-29 补绑定组件/版本清单）**：name/display_name/summary/version/origin/installed_at＋入口文件内容（固定入口文件、大小上限、truncated）＋连接器凭证键态（键名/描述/是否必填/是否已配置，零凭证值）＋插件组件清单（含共享提取件与 com.uwork 命令/子代理/CLI/hooks 绑定件：`capability_id/kind/version/name/display_name/path/binding`；提取件可跳组件详情，绑定件标明「插件绑定」去向）＋自定义能力留档版本 `versions`（`.uwork-versions/*.zip` 版本号，新版本在前）；内容一律读本地安装目录（制品不可变 ⇒ 本地≡云端），不依赖云端可达；渲染层经 preload `capabilities.detail`→主进程 IPC `capabilities:detail` 消费（C9，沿用能力桥票据口径）；`name` 口径同列表行（V38 2026-12-28） |
 | POST | `/v1/capabilities/install` | 发起安装 `{capability_id, version}`：经云端制品端点下载→`InstallerGuard` 三防校验→固定目录落位→operation 先持久化（§3.3.1/§3.3.3 状态机） |
 | POST | `/v1/capabilities/{id}/uninstall` | 卸载（§3.9；界面二次确认；内核校验引用影响面；插件走 `uninstall_plugin`：删插件目录＋按 account_id 释放引用边＋返回组件去向 `kept_components`/`orphaned_components`＋清理绑定组件状态行 `plugin:<id>:*`；提取组件状态行不删除；不做云端偏好收敛）；技能副本随下一轮自持目录对账删除（§3.2.1） |
 | POST | `/v1/capabilities/{id}/enable` · `/disable` | 启停：写本机状态表 `business_capability_state`（§3.11.1）＋组织空间门（可选 `space_id` 查询参数；仅当空间归属为组织空间时校验组织批准：`allowed_capability_ids`/`custom_capability_disabled`，策略外/读取失败拒 `CAPABILITY_POLICY_DENIED`；个人空间/无 space_id 不校验治理类组织策略，2026-12-28 DEC-4）；技能下一轮按自持目录有效集生效，连接器经公开面增量注入/撤销（§3.2.1、§3.2.2） |
-| POST | `/v1/capabilities/{id}/rollback` | 回滚自定义能力版本：`{version}`；以 `.uwork-versions/<version>.zip` 旧版内容产生新版本号（`CustomCapabilityManager.rollback`；confirmed 门禁内建）；响应 `{capability_id,kind,version,origin,directory}` |
-| GET | `/v1/capabilities/orphans` | 孤儿组件清单（§3.9；`scope=device|account`）：`{orphans:[{capability_id,kind,version,origin,size_bytes,directory}]}`；只读不删、不自动清理 |
-| POST | `/v1/capabilities/cleanup-orphans` | 确认清理孤儿组件：`{capability_ids:[...], confirmed:true}`；未确认拒 `CAPABILITY_CONFIRM_REQUIRED`；执行前重扫孤儿判定，非孤儿拒 `CAPABILITY_CUSTOM_INVALID`；逐项走安装器卸载并删固定目录 |
+| POST | `/v1/capabilities/{id}/rollback` | 回滚自定义能力版本：`{version}`；以 `.uwork-versions/<version>.zip` 旧版内容产生新版本号（`CustomCapabilityManager.rollback`；confirmed 门禁内建）；响应 `{capability_id,kind,version,origin,directory}`；渲染层详情页版本历史行给「回滚到此版」（经 preload `capabilities.rollback`→主进程 IPC `capabilities:rollback` 消费） |
+| GET | `/v1/capabilities/orphans` | 孤儿组件清单（§3.9；`scope=device|account`）：`{orphans:[{capability_id,kind,version,origin,size_bytes,directory}]}`；只读不删、不自动清理；渲染层「我的能力」清理孤儿弹窗经 preload `capabilities.orphans`→主进程 IPC 合并 device/account 两域消费 |
+| POST | `/v1/capabilities/cleanup-orphans` | 确认清理孤儿组件：`{capability_ids:[...], confirmed:true}`；未确认拒 `CAPABILITY_CONFIRM_REQUIRED`；执行前重扫孤儿判定，非孤儿拒 `CAPABILITY_CUSTOM_INVALID`；逐项走安装器卸载并删固定目录；渲染层经 preload `capabilities.cleanupOrphans`→主进程 IPC 消费 |
 | POST | `/v1/capabilities/custom` | 创建自定义能力 `{kind, payload, origin:'custom', confirmed, method:'form'|'import'}`（§3.12；**通用确认门禁**：任何 origin 未经 confirmed=true 不落盘，红线在内核层强制；编辑＝同 `capability_id` 再创建走更新语义新版本；删除影响面经 GET /v1/capabilities 的 references 视图；2026-11-23 T-b06 语义回写、2026-12-06 门禁升通用） |
 | POST | `/v1/capabilities/import/preview` | **导入预览（2026-12-06 生命周期整改；2026-12-28 S1-B 增方言/跳过披露；S3 增方言归一化）**：`{archive_path}` → `{kind, display_name, entries, authorization[], dialect, skipped[]}`；`dialect` 为方言识别结论（`standard`/`claude-code`/`qoder`/`workdeck`，§3.20.5；skill/connector 单包恒 `standard`）、`skipped` 为不支持组件逐项跳过清单（方言导入的 `hooks`/`bin`/`cli`/`mcp-extension` 与不支持组件目录，§3.20.5；标准导入空表）；不可识别方言拒 `CAPABILITY_DIALECT_INVALID`（422）；消费内核 `parse_import_manifest` 纯函数（zip/目录同治），方言经 `normalize_to_standard` 归一化为标准容器后解析，不落盘；必须先过 cache/ 白名单校验；authorization 逐项授权要素（连接器命令/args/URL/凭证键；技能名称/描述/入口与资源清单；插件组件绑定清单＋配置引导；零制品正文）；渲染层经 preload `capabilities.importPreview`→主进程 IPC `capabilities:importPreview`（主进程仅传输暂存＋转发，零解析） |
 | GET | `/v1/capabilities/migration/scan` · POST `/v1/capabilities/migration/import` | **已退役（2026-12 基础设置轮；US-CLI-48、§1.8）**：旧能力导入整链下线，内核不再装配该路由、不存在旧实现模块；正常 zip/目录导入端点照常可用 |
@@ -474,7 +474,7 @@
 
 **平台公钥注入（2026-12-05 补登记）**：`UWORK_PLATFORM_PUBLIC_KEY` 由客户端主进程 spawn 内核时注入，值取主进程内置常量 `ARTIFACT_PUBLIC_KEY`（Ed25519 raw 32 字节 base64），可用同名环境变量覆盖；与更新包公钥（`updater.ts` 的 SPKI DER 常量）不是同一密钥，禁止复用。
 
-**装配运行时增量与卸载影响面（2026-12-02 D11；2026-12-25 连接器口径更新）**：技能无官方装配/撤销动作，下一轮由自持技能目录按有效集对账生效（§3.2.1）。连接器经 `ConnectorDirectory.scan`→`build_clients` 构造：http 模板经 `default_mcps` 播种，全部 stdio 由会话预热在激活或规格变更时按需「锁外 connect → add_mcp(已连接)」注入；运行时按内存跟踪的已会话声明（`workspace → (agent, session) → 声明名集`）在停用/卸载时移除对应声明并关闭进程，必须覆盖真实会话工作区实例而非仅管理实例（验收见 §3.19.3）。连接器装配按启用∩安装∩组织策略交集逐能力构造，凭证运行时经钥匙串取数器注入（http 经 `set_runtime_headers`，stdio 刷新按移除旧声明→新副本 connect→`add_mcp` 重建进程）。`.mcp` 不落盘（`SpaceExecutionWorkspace.is_persistent=False`），旧文件不再读取并于启动清理。卸载前内核校验 `references_json` 引用影响面并在确认文案展示；卸载不删除本机启停状态行，重装沿用用户上次显式选择；装配一律按本机有效集过滤，不静默装配停用能力。**安装路径单源（2026-12-08）**：插件一律经 `PluginInstaller` 七步（组件补装/链接/引用登记），技能与连接器经核心阶段机；`POST /v1/capabilities/install` 与自定义创建共用同一分派，市场与自定义不再分叉。
+**装配运行时增量与卸载影响面（2026-12-02 D11；2026-12-25 连接器口径更新）**：技能无官方装配/撤销动作，下一轮由自持技能目录按有效集对账生效（§3.2.1）。连接器经 `ConnectorDirectory.scan`→`build_clients` 构造：http 模板经 `default_mcps` 播种，全部 stdio 由会话预热在激活或规格变更时按需「锁外 connect → add_mcp(已连接)」注入；运行时按内存跟踪的已会话声明（`workspace → (agent, session) → 声明名集`）在停用/卸载时移除对应声明并关闭进程，必须覆盖真实会话工作区实例而非仅管理实例（验收见 §3.19.3）。连接器装配按启用∩安装∩组织策略交集逐能力构造，凭证运行时经钥匙串取数器注入（http 经 `set_runtime_headers`，stdio 刷新按移除旧声明→新副本 connect→`add_mcp` 重建进程）。`.mcp` 不落盘（`SpaceExecutionWorkspace.is_persistent=False`），旧文件不再读取并于启动清理。卸载前内核校验 `references_json` 引用影响面并在确认文案展示；卸载不删除本机启停状态行，重装沿用用户上次显式选择；装配一律按本机有效集过滤，不静默装配停用能力。**安装路径单源（2026-12-08）**：插件一律经 `PluginInstaller` 七步（共享提取/引用登记），技能与连接器经核心阶段机；`POST /v1/capabilities/install` 与自定义创建共用同一分派，市场与自定义不再分叉。
 
 **账号级变更锁（R2 M2）**：`app` 创建单一 `asyncio.Lock` 并注入安装/卸载/启停路由；安装、启停、卸载串行执行，锁内复核启用集合与安装实体后再装配；卸载按事前元数据强制撤销（避免卸载后实体已清空而找不到副本漏撤销）。
 

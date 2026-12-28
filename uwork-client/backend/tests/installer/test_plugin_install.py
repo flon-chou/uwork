@@ -10,14 +10,14 @@ from pathlib import Path
 import pytest
 
 from uwork_kernel.capability.plugin_manifest import component_capability_id
+from uwork_kernel.installer.component_archive import build_component_archive
 from uwork_kernel.installer.core import CapabilityInstaller
 from uwork_kernel.installer.guard import satisfies_range, sha256_file
-from uwork_kernel.installer.links import (
+from uwork_kernel.installer.plugin_installer import (
     CAPABILITY_MANIFEST_INVALID,
     PluginInstaller,
     PluginInstallError,
 )
-from uwork_kernel.installer.links_extract import build_component_archive
 from uwork_kernel.installer.recover import (
     CAPABILITY_LINK_IN_FIXED_DIR,
     check_link_invariants,

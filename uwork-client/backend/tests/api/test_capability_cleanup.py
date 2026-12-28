@@ -21,7 +21,7 @@ from uwork_kernel.capability.custom import CustomCapabilityManager
 from uwork_kernel.capability.plugin_manifest import component_capability_id
 from uwork_kernel.capability.state import CapabilityStateStore
 from uwork_kernel.installer.core import CapabilityInstaller
-from uwork_kernel.installer.links import PluginInstaller
+from uwork_kernel.installer.plugin_installer import PluginInstaller
 
 ACCOUNT = "qz4m2xk7ab3c"
 PID = "pluginbbbb22"

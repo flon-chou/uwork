@@ -174,6 +174,9 @@ const uworkStub: Window["uwork"] = {
     importPreviewSource: () => ok({ canceled: true }),
     import: () => ok({}),
     uninstall: () => ok({}),
+    orphans: () => ok({ orphans: [] }),
+    cleanupOrphans: () => ok({ cleaned: [] }),
+    rollback: () => ok({}),
     setEnabled: () => ok({}),
     // D10a：能力资产图标（无资产＝回退类型默认）
     iconDataUrl: () => Promise.resolve(null),

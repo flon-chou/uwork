@@ -34,7 +34,15 @@ import ConnectorAuthorizationModal, {
   type SecretStatus,
 } from "./settings/ConnectorAuthorizationModal";
 
-const KIND_LABEL: Record<string, string> = { plugin: "插件", skill: "技能", connector: "连接器" };
+const KIND_LABEL: Record<string, string> = {
+  plugin: "插件",
+  skill: "技能",
+  connector: "连接器",
+  command: "命令",
+  agent: "子代理",
+  cli: "命令行工具",
+  hooks: "hooks",
+};
 
 /** 凭证状态着色（与授权弹窗三态同义）。 */
 const SECRET_STATUS_COLOR: Record<SecretStatus, string> = {
@@ -277,12 +285,28 @@ function InstalledContent({ detail, secretRows }: {
           <Typography.Text type="secondary">该插件未声明组件。</Typography.Text>
         ) : (
           <ul /* style-dynamic：内容列表缩进 */ style={{ margin: 0, paddingLeft: 18 }}>
-            {detail.components.map((component) => (
-              <li key={`${component.kind}-${component.capability_id}`}>
-                {KIND_LABEL[component.kind] ?? component.kind}{" "}
-                {component.capability_id} · v{component.version}
-              </li>
-            ))}
+            {detail.components.map((component, index) => {
+              const binding = component.binding === true || component.capability_id === "";
+              const componentName = component.display_name
+                || component.name
+                || component.capability_id
+                || component.path
+                || component.kind;
+              return (
+                <li key={component.path ?? component.capability_id ?? `${component.kind}-${index}`}>
+                  <span className="uw-cap-row-installed">{binding ? "插件绑定" : "共享提取"}</span>{" "}
+                  {KIND_LABEL[component.kind] ?? component.kind}{" "}
+                  {!binding && component.capability_id !== "" ? (
+                    <Link to={`/capabilities/${component.kind}/${encodeURIComponent(component.capability_id)}`}>
+                      {componentName}
+                    </Link>
+                  ) : (
+                    <span>{componentName}</span>
+                  )}{" "}
+                  · v{component.version}
+                </li>
+              );
+            })}
           </ul>
         )}
       </section>
@@ -317,7 +341,7 @@ function CapabilityDetailView() {
   const kindKey: CapabilityKindKey =
     kind === "skill" || kind === "connector" || kind === "plugin" ? kind : "plugin";
   const kindLabel = KIND_LABEL[kindKey] ?? "能力";
-  const { message } = AntdApp.useApp();
+  const { message, modal } = AntdApp.useApp();
   const queryClient = useQueryClient();
   const accountId = useAuthStore((session) => session?.accountId ?? null);
   const [installing, setInstalling] = useState(false);
@@ -325,6 +349,9 @@ function CapabilityDetailView() {
   const [previewVersion, setPreviewVersion] = useState<string | null>(null);
   const [authOpen, setAuthOpen] = useState(false);
   const [secretRows, setSecretRows] = useState<SecretConnectorRow[]>([]);
+  const [detail, setDetail] = useState<InstalledCapabilityDetail | null>(null);
+  const [detailFailed, setDetailFailed] = useState(false);
+  const [detailReload, setDetailReload] = useState(0);
   const market = useCapabilityMarket(kind);
   const installed = useInstalledCapabilities();
   const items = (market.data?.body.items ?? []) as CapabilityMarketItem[];
@@ -358,9 +385,59 @@ function CapabilityDetailView() {
     };
   }, [capabilityId]);
 
+  // 本机独有条目（如自定义导入）读内核详情；市场条目走版本内容预览
+  useEffect(() => {
+    if (item !== undefined || installedRow === undefined) {
+      setDetail(null);
+      setDetailFailed(false);
+      return;
+    }
+    let alive = true;
+    setDetailFailed(false);
+    void (async () => {
+      try {
+        const result = await window.uwork.capabilities.detail(capabilityId);
+        if (!alive) return;
+        if (result.status !== 200) {
+          setDetailFailed(true);
+          return;
+        }
+        setDetail(result.body as unknown as InstalledCapabilityDetail);
+      } catch {
+        if (alive) setDetailFailed(true);
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [capabilityId, item, installedRow, detailReload]);
+
   const invalidate = () => void queryClient.invalidateQueries({
     queryKey: accountKey(accountId, "capabilities-installed"),
   });
+  const rollback = (version: string) => {
+    modal.confirm({
+      title: `回滚到 v${version}`,
+      content: "将以该版本内容生成新版本并替换当前安装，确认回滚？",
+      okText: "回滚",
+      cancelText: "取消",
+      onOk: async () => {
+        try {
+          const result = await window.uwork.capabilities.rollback(capabilityId, version);
+          if (result.status === 200) {
+            message.success(`已回滚到 v${version}`);
+            invalidate();
+            setDetailReload((value) => value + 1);
+          } else {
+            const detailMessage = (result.body as { detail?: unknown }).detail;
+            message.error(typeof detailMessage === "string" ? detailMessage : "回滚失败，请重试");
+          }
+        } catch {
+          message.error("回滚失败，请稍后重试");
+        }
+      },
+    });
+  };
   const installedVersion = installedRow?.version;
   const latestVersion = item?.versions[0]?.version;
   const selectedVersion = previewVersion !== null
@@ -511,11 +588,41 @@ function CapabilityDetailView() {
                 <MarketContent capabilityId={capabilityId} version={selectedVersion} kind={kind} />
               </>
             ) : installedRow !== undefined ? (
-              <InstalledOnlyContent capabilityId={capabilityId} />
+              detailFailed ? (
+                <div role="alert">
+                  <Typography.Text type="danger">内容读取失败，请重试。</Typography.Text>
+                </div>
+              ) : detail === null ? (
+                <div aria-busy="true" aria-label="内容加载中">
+                  <Skeleton active title={false} paragraph={{ rows: 4 }} />
+                </div>
+              ) : (
+                <InstalledContent detail={detail} secretRows={secretRows} />
+              )
             ) : (
               <Typography.Text type="secondary">该能力暂无可预览的内容。</Typography.Text>
             )}
           </section>
+
+          {detail !== null && item === undefined && (detail.versions?.length ?? 0) > 0 && (
+            <section className="uw-detail-section" aria-label="版本历史">
+              <h2 className="uw-detail-section-title">版本历史</h2>
+              <ul className="uw-market-versions">
+                {detail.versions?.map((version) => (
+                  <li key={version} className="uw-market-version">
+                    <div className="uw-market-version-head">
+                      <span className="uw-market-version-tag">v{version}</span>
+                      {version === detail.version ? (
+                        <span className="uw-market-version-time">当前版本</span>
+                      ) : (
+                        <Button size="small" onClick={() => rollback(version)}>回滚到此版</Button>
+                      )}
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
 
           {item !== undefined && item.versions.length > 0 && (
             <section className="uw-detail-section" aria-label="版本历史">
@@ -589,53 +696,4 @@ function CapabilityDetailView() {
       </div>
     </div>
   );
-}
-
-/** 本机独有条目（自定义导入）的内容：读本地安装目录（内核详情端点）。 */
-function InstalledOnlyContent({ capabilityId }: { capabilityId: string }) {
-  const [detail, setDetail] = useState<InstalledCapabilityDetail | null>(null);
-  const [failed, setFailed] = useState(false);
-  const [secretRows, setSecretRows] = useState<SecretConnectorRow[]>([]);
-  useEffect(() => {
-    let alive = true;
-    void (async () => {
-      try {
-        const result = await window.uwork.capabilities.detail(capabilityId);
-        if (!alive) return;
-        if (result.status !== 200) {
-          setFailed(true);
-          return;
-        }
-        setDetail(result.body as unknown as InstalledCapabilityDetail);
-      } catch {
-        if (alive) setFailed(true);
-      }
-      try {
-        const secrets = await window.uwork.capabilities.secrets.list(null);
-        if (alive && secrets.status === 200) {
-          setSecretRows((secrets.body.connectors ?? []) as SecretConnectorRow[]);
-        }
-      } catch {
-        // 授权声明读取失败：内容照常展示，凭证态显示「状态未同步」
-      }
-    })();
-    return () => {
-      alive = false;
-    };
-  }, [capabilityId]);
-  if (failed) {
-    return (
-      <div role="alert">
-        <Typography.Text type="danger">内容读取失败，请重试。</Typography.Text>
-      </div>
-    );
-  }
-  if (detail === null) {
-    return (
-      <div aria-busy="true" aria-label="内容加载中">
-        <Skeleton active title={false} paragraph={{ rows: 4 }} />
-      </div>
-    );
-  }
-  return <InstalledContent detail={detail} secretRows={secretRows} />;
 }

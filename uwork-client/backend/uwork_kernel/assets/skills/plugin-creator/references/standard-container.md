@@ -13,7 +13,7 @@ legal-assistant/
 │   └── legal-research/
 │       └── SKILL.md
 ├── mcp.json                          # 可选：仅真实可加载的 MCP server
-├── com.uwork/                        # 可选：命令与子代理（当前版本运行时尚未开放）
+├── com.uwork/                        # 可选：命令与子代理（导入启用后可用）
 │   ├── commands/
 │   │   └── summary.md
 │   └── agents/
@@ -137,7 +137,7 @@ description: 审查合同条款并输出风险清单与修改建议；当用户�
 
 ## com.uwork 命令与子代理（可选）
 
-当前版本尚未提供命令与子代理运行时；仅当用户明确需要时起草，并在导入说明中如实提醒。
+导入并启用插件后，命令可用 `/插件名:命令名` 调用，子代理可在团队协作中派发。CLI 组件（`com.uwork/cli/`）的凭证授权界面尚未提供，带凭证的 CLI 暂不建议起草。
 
 - 命令：`com.uwork/commands/<名称>.md`，frontmatter 含 `description`，正文为指令内容。
 - 子代理：`com.uwork/agents/<名称>.md`，frontmatter 含 `name`、`description`，正文为角色与工作方式。

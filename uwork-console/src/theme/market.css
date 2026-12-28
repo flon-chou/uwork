@@ -352,6 +352,10 @@
   border: 1px solid var(--mk-border-subtle);
   border-radius: var(--mk-radius-card);
   background: var(--mk-bg-container);
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
   transition:
     border-color var(--mk-t-fast) var(--mk-ease),
     box-shadow var(--mk-t-fast) var(--mk-ease);
@@ -360,6 +364,11 @@
 .mk-card:hover {
   border-color: var(--mk-border-strong);
   box-shadow: var(--mk-shadow-sm);
+}
+
+.mk-card:focus-visible {
+  outline: 2px solid var(--mk-ring);
+  outline-offset: 2px;
 }
 
 .mk-card-head {
@@ -411,6 +420,7 @@
 }
 
 .mk-card-title {
+  display: block;
   min-width: 0;
   margin: 0;
   padding: 0;
@@ -426,17 +436,11 @@
   text-align: start;
   text-overflow: ellipsis;
   white-space: nowrap;
-  cursor: pointer;
 }
 
-.mk-card-title:hover {
+.mk-card:hover .mk-card-title,
+.mk-card:focus-visible .mk-card-title {
   color: var(--mk-primary-text);
-}
-
-.mk-card-title:focus-visible {
-  outline: 2px solid var(--mk-ring);
-  outline-offset: 2px;
-  border-radius: var(--ant-border-radius-sm);
 }
 
 .mk-card-chips {
@@ -476,19 +480,6 @@
   font-size: 11.5px;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.mk-card-actions {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  gap: 2px;
-}
-
-.mk-card-actions .ant-btn {
-  height: 24px;
-  padding-inline: 6px;
-  font-size: 12px;
 }
 
 /* ─── 新建卡：虚线占一格，居中图标 + 标题 + 说明 ─── */

@@ -172,8 +172,6 @@ export default function CapabilityPanel({kind}: {kind: CapabilityKind}) {
                     key={capability.capability_id}
                     capability={capability}
                     onOpen={item => setSelectedId(item.capability_id)}
-                    onUpload={item => setUploadFor(item)}
-                    onChanged={refresh}
                   />
                 ))}
                 {(list.data?.items ?? []).length === 0 && (

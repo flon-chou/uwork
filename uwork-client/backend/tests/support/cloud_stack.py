@@ -150,8 +150,9 @@ def run_schema(
     ``price_legacy_reset_authorized=True``，空库重建保持 False 即可）；V25 默认未授权（忙闲时段表
     存在行时拒绝删列，需显式 ``price_time_band_holiday_drop_authorized=True``）；V26 默认未授权
     （存在旧格式运行态定价快照时拒绝清理，需显式
-    ``legacy_pricing_snapshot_cleanup_authorized=True``）；V37 默认未授权（存在轮次或组织策略行时拒绝删列，需显式 ``concurrency_limit_drop_authorized=True``）；``repair_failed`` 先清理失败迁移记录，
-    再执行迁移（前次被守卫拒绝后重试须置 True）。
+    ``legacy_pricing_snapshot_cleanup_authorized=True``）；V37 默认未授权（存在轮次或
+    组织策略行时拒绝删列，需显式 ``concurrency_limit_drop_authorized=True``）；
+    ``repair_failed`` 先清理失败迁移记录，再执行迁移（前次被守卫拒绝后重试须置 True）。
     """
     name = _check_db_name(name)
     params = _mysql_params()

@@ -14,6 +14,7 @@ import {
   Modal,
   Skeleton,
   Spin,
+  Tooltip,
   Typography,
   type MenuProps,
 } from "antd";
@@ -24,11 +25,9 @@ import { QueryState } from "../../components/QueryState";
 import {
   KB_COPY,
   docKindOf,
-  formatFileSize,
   isCopyableKind,
   kbErrorMessage,
 } from "../../copy/knowledge";
-import { formatDateTime } from "../../format/datetime";
 import {
   useKbDocs,
   useKbSpaces,
@@ -90,12 +89,6 @@ function DocRow({
         <span className="uw-kb-doc-icon" aria-hidden="true">{docIconOf(kind)}</span>
         <span className="uw-kb-doc-text">
           <span className="uw-kb-doc-name" title={doc.filename}>{doc.filename}</span>
-          <span className="uw-kb-doc-sub">
-            {`${formatFileSize(doc.size)} · ${formatDateTime(doc.created_at)}`}
-          </span>
-          {doc.summary.trim() !== "" && (
-            <span className="uw-kb-doc-summary" title={doc.summary}>{doc.summary}</span>
-          )}
         </span>
         {doc.state === "processing" && <Spin size="small" aria-label="处理中" />}
         {doc.state === "failed" && (
@@ -382,12 +375,11 @@ export default function KnowledgeDetailPage() {
                           if (files.length > 0) setPendingFiles(files);
                         }}
                       />
-                      <Button type="primary" block onClick={openPicker}>
-                        {KB_COPY.addDoc}
-                      </Button>
-                      <Typography.Text type="secondary" className="uw-kb-add-cost-note">
-                        {KB_COPY.addCostNotice}
-                      </Typography.Text>
+                      <Tooltip title={KB_COPY.addCostNotice} trigger={["hover", "focus"]}>
+                        <Button type="primary" block onClick={openPicker}>
+                          {KB_COPY.addDoc}
+                        </Button>
+                      </Tooltip>
                       <div className="uw-kb-doc-list">
                         {docs.isPending ? (
                           <Skeleton active paragraph={{ rows: 3 }} />

@@ -112,7 +112,6 @@
   --uw-bg-sunken: #E9EDF0;
   --uw-bg-canvas: #F0F3F6;
   --uw-bg-subtle: rgba(20, 28, 40, 0.05);
-  --uw-icon-plate-bg: #ffffff;
   --uw-icon-plate-fg: var(--uw-action-primary);
   --uw-code-bg: #ECF0F3;
   --uw-code-fg: #28303A;
@@ -273,8 +272,7 @@
   --uw-bg-sunken: #08090B;
   --uw-bg-canvas: #1A1D21;
   --uw-bg-subtle: rgba(236, 239, 243, 0.06);
-  --uw-icon-plate-bg: #ffffff;
-  --uw-icon-plate-fg: var(--uw-action-primary);
+  --uw-icon-plate-fg: var(--uw-action-primary-text);
   --uw-code-bg: #1B1E23;
   --uw-code-fg: #D7DCE3;
   --uw-bg-mask: rgba(0, 0, 0, 0.62);

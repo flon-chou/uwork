@@ -13,7 +13,7 @@
 
 import { memo, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { Bubble } from "@ant-design/x";
-import { Button, Modal, Typography } from "antd";
+import { Button, Modal, Tooltip, Typography } from "antd";
 import { CopyOutlined, EditOutlined } from "@ant-design/icons";
 import { XMarkdown } from "@ant-design/x-markdown";
 import { markdownConfig, markdownStreaming } from "../markdownConfig";
@@ -286,14 +286,20 @@ export function UserMessageActions({ item, time = "", editable = true, onAction 
   return (
     <div className="uw-chat-user-actions">
       {time !== "" && <span className="uw-chat-user-time">{time}</span>}
-      <button type="button" className="uw-chat-user-action" title="复制" aria-label="复制" onClick={copyText}>
-        <CopyOutlined />
-      </button>
-      {editable && (
-        <button type="button" className="uw-chat-user-action" title="重新编辑" aria-label="重新编辑"
-          disabled={editLocked} onClick={() => onAction?.("edit", item)}>
-          <EditOutlined />
+      <Tooltip title="复制" trigger={["hover", "focus"]}>
+        <button type="button" className="uw-chat-user-action" aria-label="复制" onClick={copyText}>
+          <CopyOutlined />
         </button>
+      </Tooltip>
+      {editable && (
+        <Tooltip title="重新编辑" trigger={["hover", "focus"]}>
+          <span className="uw-chat-action-tip">
+            <button type="button" className="uw-chat-user-action" aria-label="重新编辑"
+              disabled={editLocked} onClick={() => onAction?.("edit", item)}>
+              <EditOutlined />
+            </button>
+          </span>
+        </Tooltip>
       )}
       {copyFailed && (
         <Typography.Text type="secondary" role="status" className="uw-chat-copy-failed">

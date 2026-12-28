@@ -4,6 +4,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { App as AntdApp } from "antd";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AuthCallResult, KbCard, KbDocRun, KbListResult } from "../../api";
@@ -150,14 +151,15 @@ describe("详情页布局与状态提示", () => {
     expect(await screen.findByText("政务档案库")).toBeInTheDocument();
     expect(screen.getByText("选择一个文档查看内容")).toBeInTheDocument();
     expect(screen.getByText("档案A.md")).toBeInTheDocument();
-    expect(screen.getAllByText(/2 KB · 2026-12-24/).length).toBeGreaterThan(0);
+    expect(document.querySelector(".uw-kb-doc-sub")).toBeNull();
+    expect(screen.queryByText(/2 KB/)).toBeNull();
     expect(screen.getByLabelText("处理中")).toBeInTheDocument();
     expect(screen.getByLabelText("处理失败")).toBeInTheDocument();
     expect(screen.getByPlaceholderText("搜索文档")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "添加文档" })).toBeInTheDocument();
   });
 
-  it("详情页展示只读简介、已绑定工作空间数与文档摘要（摘要不阻断阅读）", async () => {
+  it("详情页展示只读简介、已绑定工作空间数与文档摘要（文档行只留名称，摘要收进标题栏提示图标）", async () => {
     stubBridge({
       docs: [doc({ doc_id: "d1", filename: "档案A.md", summary: "这份文档介绍了办理流程" })],
       spaces: [{ space_id: "s1", name: "空间甲" }, { space_id: "s2", name: "空间乙" }],
@@ -165,12 +167,16 @@ describe("详情页布局与状态提示", () => {
     renderDetail();
     expect(await screen.findByText("整理政务资料")).toBeInTheDocument();
     expect(await screen.findByText("已绑定到 2 个工作空间")).toBeInTheDocument();
-    expect(screen.getAllByText("这份文档介绍了办理流程").length).toBeGreaterThan(0);
-    // 阅读区显示同一摘要（文档行＋阅读区）
+    // 左侧文档行只显示名称，不展示摘要与大小/时间
+    expect(screen.queryByText("这份文档介绍了办理流程")).toBeNull();
     fireEvent.click(await screen.findByRole("button", { name: "查看文档 档案A.md" }));
     await waitFor(() => {
-      expect(document.querySelectorAll(".uw-kb-reader-summary")).toHaveLength(1);
+      expect(document.querySelector(".uw-kb-reader")).not.toBeNull();
     });
+    // 摘要不占文档内容显示位置，点击标题栏信息图标查看
+    expect(document.querySelector(".uw-kb-reader-body")?.textContent ?? "").not.toContain("这份文档介绍了办理流程");
+    fireEvent.click(screen.getByRole("button", { name: "文档摘要" }));
+    expect(await screen.findByText("这份文档介绍了办理流程")).toBeInTheDocument();
   });
 
   it("无简介显示「暂无简介」，不提供简介编辑入口", async () => {
@@ -218,7 +224,7 @@ describe("文档阅读区六类分派", () => {
     await waitFor(() => expect(document.querySelector(".uw-preview")).not.toBeNull());
     expect(document.querySelector("iframe")).toBeNull();
     expect(screen.getByText("Markdown")).toBeInTheDocument();
-    expect(screen.getByText(/添加于 2026-12-24/)).toBeInTheDocument();
+    expect(screen.getByText(/2 KB · 添加于 2026-12-24/)).toBeInTheDocument();
     expect(await screen.findByRole("button", { name: "复制" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "下载" })).toBeInTheDocument();
 
@@ -390,11 +396,16 @@ describe("处理中、失败与文档操作", () => {
 });
 
 describe("添加文档与上限", () => {
-  it("选择文件后直接导入（无外发告知确认门），页面显示非阻断费用提示", async () => {
+  it("选择文件后直接导入（无外发告知确认门），费用提示收在添加按钮悬停提示", async () => {
     const { calls } = stubBridge();
     renderDetail();
     await screen.findByText("政务档案库");
-    expect(screen.getByText(KB_COPY.addCostNotice)).toBeInTheDocument();
+    const addButton = screen.getByRole("button", { name: "添加文档" });
+    // 费用提示不常驻占位，悬停/聚焦添加按钮时以 Tooltip 给出
+    expect(screen.queryByText(KB_COPY.addCostNotice)).toBeNull();
+    await userEvent.hover(addButton);
+    await waitFor(() => expect(screen.getByText(KB_COPY.addCostNotice)).toBeInTheDocument());
+    await userEvent.unhover(addButton);
     const input = screen.getByLabelText("选择文档");
     fireEvent.change(input, {
       target: { files: [new File(["hello"], "note.md", { type: "text/markdown" })] },

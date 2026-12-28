@@ -12,7 +12,7 @@
 
 import { useContext, useEffect, useRef, useState } from "react";
 import { BranchesOutlined, CopyOutlined } from "@ant-design/icons";
-import { Button, Typography } from "antd";
+import { Button, Tooltip, Typography } from "antd";
 import { providerErrorTitle, terminalUserText } from "../model";
 import type { ChatBlock, ChatItem } from "../model";
 import { formatDateTime, parseTimestamp } from "../../../format/datetime";
@@ -194,22 +194,27 @@ export function AssistantFooter({ item, extras, terminalActions, onBranch, branc
     <div className="uw-chat-assistant-footer">
       <div className="uw-chat-footer-row">
         {bodyText !== "" && (
-          <button type="button" className="uw-chat-user-action" title="复制" aria-label="复制回复" onClick={copy}>
-            <CopyOutlined />
-          </button>
+          <Tooltip title="复制" trigger={["hover", "focus"]}>
+            <button type="button" className="uw-chat-user-action" aria-label="复制回复" onClick={copy}>
+              <CopyOutlined />
+            </button>
+          </Tooltip>
         )}
         {showBranch && (
-          <button
-            type="button"
-            className="uw-chat-user-action"
-            title="从此处创建新的分支任务"
-            aria-label="从此处创建新的分支任务"
-            disabled={editLocked || branching}
-            aria-busy={branching || undefined}
-            onClick={() => { if (!branching) onBranch?.(); }}
-          >
-            <BranchesOutlined />
-          </button>
+          <Tooltip title="从此处创建新的分支任务" trigger={["hover", "focus"]}>
+            <span className="uw-chat-action-tip">
+              <button
+                type="button"
+                className="uw-chat-user-action"
+                aria-label="从此处创建新的分支任务"
+                disabled={editLocked || branching}
+                aria-busy={branching || undefined}
+                onClick={() => { if (!branching) onBranch?.(); }}
+              >
+                <BranchesOutlined />
+              </button>
+            </span>
+          </Tooltip>
         )}
         {copyFailed && (
           <Typography.Text type="secondary" role="status" className="uw-chat-copy-failed">

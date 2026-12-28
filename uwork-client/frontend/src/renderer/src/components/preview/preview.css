@@ -36,7 +36,8 @@
   gap: var(--uw-space-3);
   min-height: 0;
   overflow: auto;
-  padding: var(--uw-space-3);
+  /* 底部不留内边距：预览视口贴容器底缘，长文档不被底部空白截短 */
+  padding: var(--uw-space-3) var(--uw-space-3) 0;
   border-radius: var(--uw-radius-md);
   background: var(--uw-bg-container);
 }

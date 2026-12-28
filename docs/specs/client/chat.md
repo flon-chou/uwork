@@ -227,9 +227,9 @@
   - Given 页面正文超过单回执上限，When 返回，Then 截断尾部给出总量与 `start_index` 续读偏移；模型可带 `start_index` 续读，尾段无截断标记；`start_index` 超界显式报总长。
   - Given URL 为空、非 http/https、无主机名或 `start_index` 非法，When 调用，Then 返回明确错误块且不发起请求。
   - Given 请求超时、TLS 证书校验失败、代理失败、HTTP 4xx/5xx、不支持的内容类型或响应体超上限，When 抓取，Then 返回 ≤300 字符的单行失败回执（含主机名与原因），不自动重试、不关闭 TLS 校验重试、不返回页面正文；运行日志仅记固定事件短语＋分类与耗时，不落 URL、主机名、页面正文或异常 message。
-  - Given 抓取成功，When 投影本轮监控，Then 来源记录为 `{role: source, origin: web_fetch, entry_kind: website, title, url?}`，URL 经保守安全过滤（不携凭据/查询/片段/敏感路径）；失败抓取、模型正文网址不登记来源；无可核验记录时 `coverage` 记缺口。
+  - Given 抓取成功，When 投影本轮监控，Then 来源记录为 `{role: source, origin: web_fetch, entry_kind: website, title, url?}`，URL 仅 http/https、不携凭据；普通查询串与片段保留以支持打开，路径/查询/片段含 token、secret、password、api_key 等敏感词时不登记 url（只展示标题并禁打开）；失败抓取、模型正文网址不登记来源；无可核验记录时 `coverage` 记缺口。
   - Given 未提供浏览器渲染/JS 执行/登录认证/POST/二进制/PDF/搜索能力，When 调用，Then 明确不支持；不改变 US-CLI-68 的「不提供以浏览器读取网页的 Agent 工具面」硬约束；不拦截本机/内网地址（按 QwenPaw 口径仅校验 http/https 与主机名）。
-- **界面与交互要点**：执行链工具标题「抓取网页」，行摘要沿用既有目标值截断披露（URL）；无新增权限卡或设置项；自动放行。
+- **界面与交互要点**：执行链工具标题「抓取网页」，行摘要沿用既有目标值截断披露（URL）；无新增权限卡或设置项；自动放行。任务监控「来源」区的网页来源整行可点击，在右侧停靠区内置浏览器打开，悬停提示抓取地址（2026-12-28）。
 - **异常与边界**：不实现 WebSearch、缓存、跨轮预算/熔断或浏览器渲染；失败仅影响本次工具结果，不升级为页面或整轮错误。
 
 **分场景表**：

@@ -41,12 +41,13 @@ export function projectReference(value: unknown): CapabilityReference | null {
 function referenceList(value: unknown): CapabilityReference[] {
   return list(value).flatMap((item) => { const ref = projectReference(item); return ref ? [ref] : []; });
 }
+const SENSITIVE_URL_PATTERN = /(token|secret|password|passwd|api[_-]?key|credential|signature)/i;
 export function safeSourceUrl(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined;
   try {
     const url = new URL(value);
-    if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || url.search || url.hash
-      || /(token|secret|password|api_key)/i.test(url.pathname)) return undefined;
+    if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) return undefined;
+    if (SENSITIVE_URL_PATTERN.test(`${url.pathname}${url.search}${url.hash}`)) return undefined;
     return url.href;
   } catch { return undefined; }
 }

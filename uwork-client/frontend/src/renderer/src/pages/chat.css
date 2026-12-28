@@ -469,6 +469,10 @@ html[data-uw-font-size="large"] .uw-app-dock {
   color: var(--uw-text-tertiary);
   cursor: pointer;
 }
+/* Tooltip 包裹禁用按钮时的占位内联盒，保持与相邻按钮的 flex 对齐 */
+.uw-chat-action-tip {
+  display: inline-flex;
+}
 .uw-chat-user-action:hover:not(:disabled) {
   background: var(--uw-hover-brand);
   color: var(--uw-text-primary);

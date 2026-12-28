@@ -102,6 +102,7 @@ export const KB_COPY = {
   processingDoc: "正在处理这份文档，完成后即可查看内容",
   failedDocTitle: "这份文档没能处理成功",
   failureReason: "处理失败原因",
+  docSummary: "文档摘要",
   technicalDetail: "技术详情",
   nameLabel: "库名",
   namePlaceholder: "例如：政务档案库",

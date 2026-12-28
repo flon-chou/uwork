@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { ModelIcon } from "../ModelIcon";
@@ -53,5 +54,11 @@ describe("ModelIcon", () => {
     const { container } = render(<ModelIcon iconUrl={null} custom />);
 
     expect(container.querySelector(".anticon-api")).not.toBeNull();
+  });
+
+  it("图标底透明适配主题，不再铺固定白底", () => {
+    const css = readFileSync(`${process.cwd()}/src/renderer/src/components/models/model-icon.css`, "utf8");
+    expect(css).toMatch(/\.uw-model-icon\s*\{[^}]*background:\s*transparent/s);
+    expect(css).not.toMatch(/--uw-icon-plate-bg/);
   });
 });

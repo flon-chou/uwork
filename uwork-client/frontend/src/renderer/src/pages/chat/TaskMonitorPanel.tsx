@@ -5,7 +5,6 @@
 // 无数据的区不出现；有清单或团队时不显示「暂无当前任务记录」空态。
 import { useMemo } from "react";
 import { Empty, Tooltip, Typography } from "antd";
-import { Sources } from "@ant-design/x";
 import {
   ExclamationCircleOutlined, FileTextOutlined, FolderOutlined, LinkOutlined,
 } from "@ant-design/icons";
@@ -85,14 +84,23 @@ export function aggregateMonitors(rounds: MonitorRound[]): AggregatedMonitor {
 
 function ResourceRow({ resource, onOpen }: { resource: MonitorResource; onOpen: (resource: MonitorResource) => void }) {
   if (resource.entry_kind === "website") {
-    return (
-      <button type="button" className="uw-monitor-row" disabled={resource.url === undefined}
-        onClick={() => onOpen(resource)} title={resource.url ?? "目标不可安全打开"}>
+    const openable = resource.url !== undefined;
+    const row = (
+      <button
+        type="button"
+        className="uw-monitor-row"
+        disabled={!openable}
+        onClick={() => onOpen(resource)}
+        aria-label={openable ? `打开网页 ${resource.title}` : `${resource.title}，不可打开`}
+      >
         <LinkOutlined aria-hidden="true" />
         <span className="uw-monitor-row-name">{resource.title}</span>
-        {resource.url === undefined && <span className="uw-monitor-row-note">不可打开</span>}
+        {!openable && <span className="uw-monitor-row-note">不可打开</span>}
       </button>
     );
+    return openable
+      ? <Tooltip title={resource.url} placement="left" trigger={["hover", "focus"]}>{row}</Tooltip>
+      : row;
   }
   if (resource.entry_kind === "directory") {
     return (
@@ -180,8 +188,6 @@ function MonitorSections({ hasMonitorData, references, resources, degradedReason
 }) {
   const outputs = resources.filter((item) => item.role === "output");
   const sources = resources.filter((item) => item.role === "source");
-  const webSources = sources.filter((item) => item.entry_kind === "website");
-  const fileSources = sources.filter((item) => item.entry_kind !== "website");
   return (
     <div className="uw-monitor-zones">
       <ChecklistZone items={checklist} />
@@ -228,18 +234,9 @@ function MonitorSections({ hasMonitorData, references, resources, degradedReason
           <section aria-label="来源">
             <Typography.Text type="secondary" className="uw-monitor-zone-title">来源</Typography.Text>
             {sources.length === 0 && <Typography.Text type="secondary" className="uw-monitor-empty">暂无已核验来源</Typography.Text>}
-            {fileSources.map((resource) => (
+            {sources.map((resource) => (
               <ResourceRow key={`${resource.role}:${resource.resource_id}`} resource={resource} onOpen={onOpen} />
             ))}
-            {webSources.length > 0 && (
-              <Sources
-                items={webSources.map((resource) => ({ key: resource.resource_id, title: resource.title }))}
-                onClick={(item) => {
-                  const target = webSources.find((resource) => resource.resource_id === item.key);
-                  if (target) onOpen(target);
-                }}
-              />
-            )}
           </section>
         </>
       )}

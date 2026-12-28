@@ -8,6 +8,7 @@ import {
   FileTextOutlined,
   FileUnknownOutlined,
   FileWordOutlined,
+  InfoCircleOutlined,
 } from "@ant-design/icons";
 import { Button, Collapse, Popover, Tag, Typography } from "antd";
 import { useState, type ReactNode } from "react";
@@ -19,6 +20,7 @@ import {
   docErrorPresentation,
   docKindOf,
   docTypeLabel,
+  formatFileSize,
   type DocKind,
 } from "../../copy/knowledge";
 import { formatDateTime } from "../../format/datetime";
@@ -160,8 +162,25 @@ export function DocumentReader({
           <span className="uw-kb-reader-name" title={doc.filename}>{doc.filename}</span>
           <Tag>{docTypeLabel(kind)}</Tag>
           <Typography.Text type="secondary" className="uw-kb-reader-time">
-            {KB_COPY.addedAt(formatDateTime(doc.created_at))}
+            {`${formatFileSize(doc.size)} · ${KB_COPY.addedAt(formatDateTime(doc.created_at))}`}
           </Typography.Text>
+          {doc.summary.trim() !== "" && (
+            <Popover
+              trigger="click"
+              placement="bottomLeft"
+              title={KB_COPY.docSummary}
+              content={<div className="uw-kb-reader-summary-pop">{doc.summary}</div>}
+            >
+              <Button
+                size="small"
+                type="text"
+                className="uw-kb-reader-summary-trigger"
+                icon={<InfoCircleOutlined />}
+                aria-label={KB_COPY.docSummary}
+                title={KB_COPY.docSummary}
+              />
+            </Popover>
+          )}
           {doc.state === "failed" && (
             <Popover
               trigger="click"
@@ -183,15 +202,6 @@ export function DocumentReader({
         <div ref={setToolsHost} className="uw-kb-reader-tools" />
       </div>
       <div className="uw-kb-reader-body">
-        {doc.summary.trim() !== "" && (
-          <Typography.Paragraph
-            type="secondary"
-            className="uw-kb-reader-summary"
-            ellipsis={{ rows: 2, tooltip: doc.summary }}
-          >
-            {doc.summary}
-          </Typography.Paragraph>
-        )}
         {usable && previewQuery.isError ? (
           <div className="uw-kb-reader-status" role="alert">
             <Typography.Text type="secondary">{KB_COPY.readFail}</Typography.Text>

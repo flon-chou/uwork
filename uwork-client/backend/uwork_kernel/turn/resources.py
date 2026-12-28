@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import mimetypes
+import re
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
@@ -16,16 +17,21 @@ from agentscope.tool import ToolResponse
 from uwork_kernel.attachment.store import AttachmentStore
 from uwork_kernel.platform.path_policy import PathPolicy, canonical_file, file_identity
 
+SENSITIVE_URL_PATTERN = re.compile(
+    r"(?i)(token|secret|password|passwd|api[_-]?key|credential|signature)"
+)
+
 
 def display_url(raw: str) -> str | None:
-    """展示与打开共用保守 URL：不携用户信息、查询或 fragment，秘密路径不出。"""
+    """展示与打开共用地址：仅 http/https、不携凭据；查询与片段保留供打开，敏感词不出。"""
     try:
         parts = urlsplit(raw)
         if parts.scheme not in ("https", "http") or not parts.hostname:
             return None
-        if parts.username or parts.password or parts.query or parts.fragment:
+        if parts.username or parts.password:
             return None
-        if any(word in parts.path.lower() for word in ("token", "secret", "password", "api_key")):
+        target = f"{parts.path}?{parts.query}#{parts.fragment}"
+        if SENSITIVE_URL_PATTERN.search(target):
             return None
         port = parts.port
         host = parts.hostname.lower()
@@ -34,7 +40,9 @@ def display_url(raw: str) -> str | None:
         netloc = (
             host if port in (None, 443 if parts.scheme == "https" else 80) else f"{host}:{port}"
         )
-        return urlunsplit((parts.scheme, netloc, parts.path or "/", "", ""))
+        return urlunsplit(
+            (parts.scheme, netloc, parts.path or "/", parts.query, parts.fragment)
+        )
     except ValueError:
         return None
 

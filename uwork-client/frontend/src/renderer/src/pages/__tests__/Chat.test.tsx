@@ -165,10 +165,17 @@ function LocationProbe(): React.ReactNode {
 
 /** 面板状态探针：聊天页测试不挂应用壳，直接读取停靠区 store 收到的空间与已开文档。 */
 function PanelProbe(): React.ReactNode {
-  const { spaceId, workspace } = useAttachmentPanel();
-  return <div data-testid="panel-probe">
-    {`${spaceId ?? "none"}|${workspace.openFiles.map((file) => file.key).join(",")}`}
-  </div>;
+  const { spaceId, workspace, browser } = useAttachmentPanel();
+  return (
+    <>
+      <div data-testid="panel-probe">
+        {`${spaceId ?? "none"}|${workspace.openFiles.map((file) => file.key).join(",")}`}
+      </div>
+      <div data-testid="browser-probe">
+        {browser.pages.map((page) => page.url).join(",")}
+      </div>
+    </>
+  );
 }
 
 function renderWorkspace(initialEntries: string[]): { queryClient: QueryClient; unmount: () => void } {
@@ -345,6 +352,35 @@ describe("Chat 会话工作台（新桥）", () => {
     expect(monitor).not.toBeNull();
     expect(monitor?.parentElement).toBe(document.querySelector(".uw-chat-body"));
     expect(main?.nextElementSibling).toBe(monitor);
+  });
+
+  it("任务监控网页来源点击在右侧停靠区内置浏览器打开", async () => {
+    const website = {
+      resource_id: "source_web", role: "source", origin: "web_fetch", entry_kind: "website",
+      title: "wttr.in — Weather Report", url: "https://wttr.in/Guangzhou?lang=zh", evidence: [],
+    };
+    const stub = stubChat({
+      snapshot: vi.fn().mockResolvedValue({
+        ...SESSION_SNAPSHOT,
+        body: {
+          ...SESSION_SNAPSHOT.body,
+          rounds: [{
+            session_id: "s-chat-1", reply_id: "r-old", local_version: 1, run_state: "terminal",
+            finished_reason: "completed", stop_reason: null, worked_ms: 0,
+            segment_started_at: null, terminal_at: "2026-12-28T01:00:05+00:00",
+            monitor: {
+              schema_version: 1, capability_references: [], capabilities: [],
+              resources: [website], coverage: [],
+            },
+          }],
+        },
+      }),
+    });
+    renderWorkspace(["/chat/s-chat-1/agent-1"]);
+    fireEvent.click(await screen.findByRole("button", { name: "打开网页 wttr.in — Weather Report" }));
+    await waitFor(() => {
+      expect(screen.getByTestId("browser-probe").textContent).toBe("https://wttr.in/Guangzhou?lang=zh");
+    });
   });
 
   it("工作空间选择器只列自定义空间，不显示按会话默认空间", async () => {

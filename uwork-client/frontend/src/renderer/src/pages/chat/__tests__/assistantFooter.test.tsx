@@ -1,5 +1,5 @@
 /** 全 LLM 消息 footer 与系统结束说明（W7a/W7b/W9；设计 §11.17.8、client-ui §5）。 */
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { AssistantFooter, AssistantMessageView } from "../blocks/Blocks";
@@ -321,5 +321,26 @@ describe("消息级分支入口（US-CLI-215）", () => {
     expect(button).toBeDisabled();
     await userEvent.click(button);
     expect(onBranch).not.toHaveBeenCalled();
+  });
+
+  it("footer 图标悬停显示 Tooltip 提示（复制、分支任务）", async () => {
+    const onBranch = vi.fn();
+    render(<AssistantFooter
+      item={item({
+        lifecycle: "completed",
+        terminal: { finished_reason: "completed" },
+        blocks: [{ type: "text", id: "b1", markdown: "已完成", stream_state: "done" }],
+      })}
+      onBranch={onBranch}
+    />);
+    const copy = screen.getByRole("button", { name: "复制回复" });
+    await userEvent.hover(copy);
+    await waitFor(() => expect(screen.getByText("复制")).toBeInTheDocument());
+    await userEvent.unhover(copy);
+    const branch = screen.getByRole("button", { name: "从此处创建新的分支任务" });
+    await userEvent.hover(branch);
+    await waitFor(() => {
+      expect(screen.getByText("从此处创建新的分支任务")).toBeInTheDocument();
+    });
   });
 });

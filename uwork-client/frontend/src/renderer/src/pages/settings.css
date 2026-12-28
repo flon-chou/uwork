@@ -180,6 +180,11 @@
   overflow: hidden;
 }
 
+/* 记忆页为全高分栏页：底部不留白，分栏卡直接铺到页面底缘（同知识库详情页） */
+.uw-page.uw-settings-split-page {
+  padding-bottom: 0;
+}
+
 .uw-settings-split-page .uw-settings-split-inner {
   display: flex;
   flex: 1;

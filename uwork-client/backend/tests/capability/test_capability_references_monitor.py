@@ -273,6 +273,22 @@ def test_monitor_resources_adapts_webfetch_metadata_only(tmp_path: Path) -> None
     assert safe[0]["url"] == "https://example.com/a"
     assert safe[0]["title"] == "example.com"
 
+    with_query = resources.collect(
+        "WebFetch",
+        {},
+        ToolResponse(
+            content=[TextBlock(text="x")],
+            metadata={
+                "url": "https://wttr.in/Guangzhou?lang=zh",
+                "title": "wttr.in — Weather Report",
+            },
+        ),
+        "r-1",
+        "wf-5",
+    )
+    assert with_query[0]["url"] == "https://wttr.in/Guangzhou?lang=zh"
+    assert with_query[0]["title"] == "wttr.in — Weather Report"
+
     failed = ToolResponse(
         content=[TextBlock(text="WebFetch 失败：example.com：请求超时")],
         state="error",

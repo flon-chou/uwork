@@ -1444,12 +1444,13 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
     void window.uwork.attachments?.remove?.(attachmentId);
   };
   const {
-    openAttachmentTab, openKbDocTab, dockHidden, fullscreen, setDockHidden,
+    openAttachmentTab, openKbDocTab, openBrowserPage, dockHidden, fullscreen, setDockHidden,
     setSpaceId: setDockSpaceId, setDockSession,
   } = useAttachmentPanel();
 
   /** 产物/来源的打开动作：文件只带附件 ID，经内核校验取回安全元数据后开文档 tab；
-   * 知识库来源按文档标识开停靠区文档 tab（统一预览，不弹窗）。 */
+   * 知识库来源按文档标识开停靠区文档 tab（统一预览，不弹窗）；
+   * 网页来源在停靠区内置浏览器打开。 */
   const openResource = (resource: MonitorResource): void => {
     if (resource.origin === "knowledge_base") {
       if (resource.kb_id !== undefined && resource.document_id !== undefined) {
@@ -1462,7 +1463,7 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
       return;
     }
     if (resource.entry_kind === "website") {
-      if (resource.url !== undefined) void window.uwork.chat.openExternal?.(resource.url);
+      if (resource.url !== undefined) openBrowserPage(resource.url);
       return;
     }
     if (resource.attachment_id === undefined) return;

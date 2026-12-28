@@ -53,6 +53,11 @@ def plugin_data_dir(plugin_id: str) -> Path:
     return data_root() / "plugin-data" / plugin_id
 
 
+def managed_bin_dir() -> Path:
+    """CLI shim 目录（managed-bin，§1.3/§3.20.7；内核 spawn PATH 前置）。"""
+    return data_root() / "managed-bin"
+
+
 def quarantine_dir() -> Path:
     return data_root() / "quarantine"
 

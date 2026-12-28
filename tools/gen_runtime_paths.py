@@ -28,6 +28,7 @@ SPEC = [
     "capabilities/plugins/<plugin_id>/",
     "plugin-data/",
     "plugin-data/<plugin_id>/",
+    "managed-bin/",
     "accounts/<account_key>/",
     "accounts/<account_key>/engine.db",
     "accounts/<account_key>/platform.db",
@@ -117,6 +118,11 @@ def plugin_data_dir(plugin_id: str) -> Path:
     return data_root() / "plugin-data" / plugin_id
 
 
+def managed_bin_dir() -> Path:
+    """CLI shim 目录（managed-bin，§1.3/§3.20.7；内核 spawn PATH 前置）。"""
+    return data_root() / "managed-bin"
+
+
 def quarantine_dir() -> Path:
     return data_root() / "quarantine"
 
@@ -204,6 +210,10 @@ export function pluginDataDir(pluginId: string): string {
     throw new Error(`非法插件 ID（须 ^[a-z2-7]{12}$）：${pluginId}`);
   }
   return path.join(dataRoot(), "plugin-data", pluginId);
+}
+
+export function managedBinDir(): string {
+  return path.join(dataRoot(), "managed-bin");
 }
 
 export function quarantineDir(): string {

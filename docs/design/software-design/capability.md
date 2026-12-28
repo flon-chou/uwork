@@ -556,9 +556,9 @@
 |---|---|---|
 | 技能 `skills/` | 提示级（Markdown，不执行脚本） | 共享提取为固定目录技能（S1 已实施） |
 | 连接器 `mcp.json` | 工具级（审批＋路径策略＋凭证间接，**无沙箱**） | 共享提取为固定目录连接器（S1 已实施） |
-| 命令 `com.uwork/commands/*.md` | 提示级 | 插件绑定不提取（S2a 详设占位） |
-| 子代理 `com.uwork/agents/*.md` | 提示级 | 插件绑定不提取（S2a 详设占位） |
-| CLI `com.uwork/cli/` | 工具级（审批＋capabilities/ 可执行豁免＋钥匙串→env 新注入管道，首版无沙箱；出网按数据面登记） | 插件绑定不提取（S2a 详设占位） |
+| 命令 `com.uwork/commands/*.md` | 提示级 | 插件绑定不提取（S2a 已实施，§3.20.7） |
+| 子代理 `com.uwork/agents/*.md` | 提示级 | 插件绑定不提取（S2a 已实施，§3.20.7） |
+| CLI `com.uwork/cli/` | 工具级（审批＋capabilities/ 可执行豁免＋钥匙串→env 新注入管道，首版无沙箱；出网按数据面登记） | 插件绑定不提取（S2a 已实施，§3.20.7） |
 | hooks `hooks.json` | 生命周期级（**仅 hooks 需独立沙箱**：最小权限＋fail-closed） | 插件绑定不提取（S2b 详设占位） |
 
 - **安全三分口径**（更正旧叙事，内核现状无沙箱）：① 提示级＝技能/命令/子代理（Markdown，不执行脚本）；② 工具级＝MCP/CLI（审批＋路径策略＋凭证间接，**无沙箱**；不得宣称已沙箱）；③ 生命周期级＝仅 hooks（全新独立沙箱、最小权限、失败 fail-closed，S2b 实施）。
@@ -590,5 +590,17 @@
 - 创建器是内置 prompt 技能（§3.12.4），只在工作空间起草标准容器（§3.20.1 闭包：`plugin.json` 1.1.0＋`skills/<name>/SKILL.md`＋可选 `mcp.json`；`com.uwork/commands|agents/*.md` 可随容器起草并在 `extensions.com.uwork` 声明的文件落位与 S3 归一化产物一致，运行时仍属 S2a）；不写 `capability.json`、不直接写固定目录；仅支持用户经能力页预览确认走 `create_custom confirmed=true` 导入。
 - MCP 解析落点：已知端点/命令的第三方 MCP 写标准 `mcp.json`（显式 `type`；`env`/`headers` 仅键名占位，凭证值不落盘，§3.10）；仅有配置页链接时写 `extensions.com.uwork.setup_guide[<server>]`（与 §3.20.5 同结构，仅配置页声明，不伪造可连端点）；当前已装可用连接器/能力直接使用，不重复声明。
 - 导入桥：产物卡「导入此草稿」→ 主进程按附件校验解析工作空间草稿目录（真实路径不出主进程）→ `stageIntoCache` 复制入 `cache/import-staging/`（落点 cache/ 白名单校验）→ 深链 `?import=1&path=<暂存路径>` → `ImportCapabilityModal` 预填路径并预览（`capabilities:importPreviewPath` 仅接受 `cache/import-staging/` 内路径）→ 确认导入（`create_custom` `confirmed=true`）；草稿路径白名单以附件校验（内核 `PathPolicy`）与暂存目录白名单双重约束。
+
+### 3.20.7 com.uwork 组件运行时（2026-12-28 S2a 登记）
+
+- **组件发现与绑定身份**：`plugin_manifest.discover_components` 解析标准容器内 `com.uwork/`：`commands/*.md`（kind=command，name=相对路径去 `.md`）、`agents/*.md`（kind=agent，name=相对路径去 `.md`）、`cli/cli.json`（kind=cli，name=`cli.json.name`）。三者均为插件绑定组件，**不共享提取**，实体随插件本体留在 `plugins/<plugin_id>/com.uwork/`；组件治理身份＝`(plugin_id, component_path)`（`component_path` 如 `com.uwork/commands/status.md`、`com.uwork/cli/cli.json`），启停键 `plugin:<plugin_id>:<component_path>` 存账号级状态表（无行＝启用），插件停用同时令其全部绑定组件不可用，插件卸载清理绑定状态行（DEC-3）。提取组件（skill/connector）仍按固定位提取并写引用边；绑定组件不参与提取组件校验与引用边，仅含绑定组件的插件在引用目录中仍可选中。
+- **命令（提示级，不执行代码）**：`com.uwork/commands/<name>.md` 为 YAML frontmatter（`description`、`argument-hint`、`allowed-tools`）＋Markdown 正文。可用命令随 `GET /v1/capabilities/references` 的 `commands` 字段下发（仅 `key`（`插件名:命令名`）/`plugin`/`name`/`description`/`argument_hint`/`allowed_tools`，零正文）。slash 语法 `/插件名:命令名 [参数]`（插件名＝`plugin.json.name`；仅消息起始命中）：发送/编辑截断重发时由内核检索已启用插件命令并展开——Markdown 正文注入用户消息（`$ARGUMENTS` 替换为参数；正文无占位且带参数时正文末追加参数段），官方消息 `metadata.command` 记 `{plugin_id, plugin, name, source_path, allowed_tools}`；未命中保持普通文本。`allowed-tools` 解析为工具级规则（`Tool` 或 `Tool(pattern)`）：当轮由策略中间件以官方 `PermissionRule`（ALLOW，`source=command:<plugin>:<name>`）写入会话权限上下文，下一轮重建时清理；官方求值序 deny→ask→allow 不变，硬拒与安全 ASK 不被覆盖。frontmatter `model` 不应用（模型由会话统一决定，如实登记限制）。
+- **子代理（提示级）**：`com.uwork/agents/<name>.md` 为 frontmatter（`description`）＋系统提示正文；聚合为官方 `SubAgentTemplate`：`type=<plugin_name>:<agent_name>`、`description`、`system_prompt_template`＝对 Markdown 正文做 `{`/`}` 转义后的字面模板（防止官方 `str.format` 因正文花括号失败），权限继承 leader（`override_leader_mode=False`、`extend_leader_permission_rules=True`、`extend_leader_working_directories=True`）。**官方边界与静态限制**：官方 `SubAgentTemplate` 无 `model`/`tools` 字段，两字段解析但不映射（worker 继承 leader 模型与工具面/权限；无法借模板收窄工具白名单）；模板仅在 `create_app` 启动装配时一次注入，**运行期插件安装/启停只影响下一次内核构建，不动态注册**（不臆测动态重载）；模板 `type` 全局唯一，重复类型按插件 ID 排序取首个并跳过其余（避免官方 `create_app` 重复类型报错）；非法代理文件跳过并记安全日志（零正文），不阻断内核启动。
+- **CLI（工具级·DEC-2 首版无沙箱）**：`com.uwork/cli/`＝随插件分发的 `bin/` 可执行＋`cli.json`：`name`（`^[a-z0-9][a-z0-9._-]{0,63}$`，PATH 命令名）、`command`（相对 `com.uwork/cli/` 的 bin 路径，须在插件目录内且为普通文件，禁符号链接逃逸）、`args`（可选字符串数组，默认参数追加在调用参数之后）、`env`（可选非密钥键值对）、`credentials`（可选 `环境变量名 → key_ref` 映射；`key_ref=uwork:cli:<plugin_name>:<KEY>`，`KEY∈^[A-Z][A-Z0-9_]{0,63}$`，只存引用零明文）。
+  - **managed-bin 注册表与 shim**：内核 `cli_runtime` 从已启用插件（插件启用 ∩ 绑定组件状态非停用 ∩ bin 存在 ∩ 凭证齐全）产出 CLI 注册表（同名冲突双方都不注册并显式列 conflicts）；主进程 `managed-bin.ts` 把注册表物化为 `<data_root>/managed-bin/` 下稳定 shim（POSIX wrapper `exec` 真 bin，非密钥 env 与默认 args 单点编译进 shim；Windows `.cmd`；原子写、全量重建清理停用/卸载残留）并写 `registry.json` 快照（0600，只含声明与路径，零凭证值）。内核启动 spawn 时把 `<data_root>/managed-bin/` 前置到 `PATH`（稳定目录，装/卸/启停只重写 shim，不改 PATH、不重启内核）；停用/卸载/凭证不足即撤 shim。Agent 经终端工具以裸命令名调用。
+  - **凭证注入新管道（非连接器 launcher）**：内核新增 `/v1/cli-secrets`（GET 声明键与状态，零值；PUT/POST 只接受已声明 CLI `key_ref`，主进程复用 safeStorage 密文读面推送，主进程就绪补推与连接器凭证同链）；内核 `CliRuntime` 用 `SecretFetch`（复用 `connector/secrets.py` 读接口，独立内存存储实例）解析 `key_ref → env` 并写入内核进程环境供 Bash 子进程继承；停用或撤销即撤除注入环境变量。缺凭证不出 shim 且运行时标 `CLI_CREDENTIAL_MISSING`（不注空值冒充成功）；`cli.json`、shim、`registry.json`、日志均零凭证值。CLI 凭证授权录入界面不在 S2a 范围（后端管道与零明文已就绪，如实登记限制）。
+  - **Bash capabilities/ 可执行豁免**：`path_policy` 增精确路径可执行判定（读 `managed-bin/registry.json` 注册表或显式传入注册 bin）：仅登记的 CLI bin **realpath 精确相等**时豁免 `capabilities/` 硬拒树（可执行面），同目录兄弟文件、前缀/相似名、其他 capabilities 文件仍拒；不做 `capabilities` 子串全豁免；读/写/附件等工具的硬拒判定不变（可执行豁免仅限执行面，CLI bin 正文仍不可被文件工具读取）。
+  - **治理口径**：CLI 首版无沙箱，经官方 `PermissionEngine` 审批与 `BASH_SUBSTRING_DENY` 硬拒；出网属数据面（非模型控制面唯一出网点红线），按蓝图 §4.3 登记鉴权/域约束；跨平台 bin 分发与运行时依赖探测（如 Office 本机依赖）与缺依赖用户态仍为后续项。
+  - 错误码（本节登记）：`CLI_CREDENTIAL_MISSING`（CLI 必填凭证未授权；运行时不可用且不注册 shim）、`CLI_COMPONENT_CONFLICT`（多插件 CLI 同名，双方不注册）、`CLI_BINARY_MISSING`（声明的 bin 不存在或越界）、`CLI_ENV_CONFLICT`（多 CLI 注入同名环境变量且值不同，相关项不激活）。
 
 

@@ -43,6 +43,10 @@ export function pluginDataDir(pluginId: string): string {
   return path.join(dataRoot(), "plugin-data", pluginId);
 }
 
+export function managedBinDir(): string {
+  return path.join(dataRoot(), "managed-bin");
+}
+
 export function quarantineDir(): string {
   return path.join(dataRoot(), "quarantine");
 }

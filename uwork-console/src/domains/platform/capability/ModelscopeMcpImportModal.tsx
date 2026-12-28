@@ -79,7 +79,7 @@ export default function ModelscopeMcpImportModal({
   const surface = useMarketModalSurface();
   const [keyword, setKeyword] = useState('');
   const [page, setPage] = useState(1);
-  const [selected, setSelected] = useState<string[]>([]);
+  const [selected, setSelected] = useState<ExternalMcpItem[]>([]);
   const [categoryCode, setCategoryCode] = useState<string | null>(null);
   const [previewKey, setPreviewKey] = useState<string | null>(null);
   const [results, setResults] = useState<ExternalSyncResultItem[] | null>(null);
@@ -101,13 +101,13 @@ export default function ModelscopeMcpImportModal({
     void directory.refetch();
   };
 
-  const runImport = async (publishers: string[]) => {
+  const runImport = async (selectedItems: ExternalMcpItem[]) => {
     setBusy(true);
     try {
       // env_keys 取上游 EnvSchema 声明全集（服务端白名单校验子集）；只提交键名，零密钥值
-      const payload = publishers.map(publisher => ({
-        publisher,
-        env_keys: items.find(item => item.publisher === publisher)?.env_keys ?? [],
+      const payload = selectedItems.map(item => ({
+        publisher: item.publisher,
+        env_keys: item.env_keys ?? [],
       }));
       const outcome = await importExternalMcp(
         payload,
@@ -168,20 +168,26 @@ export default function ModelscopeMcpImportModal({
             <>
               <section style={{marginBottom: token.marginMD}}>
                 <div className="mk-scroll" style={{maxHeight: '46vh', overflowY: 'auto'}}>
-                  <Checkbox.Group
-                    style={{display: 'block', width: '100%'}}
-                    value={selected}
-                    onChange={values => setSelected(values.map(String))}>
-                    {items.map(item => (
+                  {items.map(item => {
+                    const checked = selected.some(chosen => chosen.publisher === item.publisher);
+                    return (
                       <DirectoryRow
                         key={item.publisher}
                         item={item}
+                        checked={checked}
+                        onCheckedChange={next => setSelected(previous => (
+                          next
+                            ? (previous.some(chosen => chosen.publisher === item.publisher)
+                              ? previous
+                              : [...previous, item])
+                            : previous.filter(chosen => chosen.publisher !== item.publisher)
+                        ))}
                         expanded={previewKey === item.publisher}
                         onTogglePreview={() => setPreviewKey(
                           previewKey === item.publisher ? null : item.publisher)}
                       />
-                    ))}
-                  </Checkbox.Group>
+                    );
+                  })}
                 </div>
                 {total > PAGE_SIZE && (
                   <div className="mk-pagination">
@@ -223,10 +229,14 @@ export default function ModelscopeMcpImportModal({
  * 元信息行（@来源包名 · 调用 N · 详情展开净化 Readme）。 */
 function DirectoryRow({
   item,
+  checked,
+  onCheckedChange,
   expanded,
   onTogglePreview,
 }: {
   item: ExternalMcpItem;
+  checked: boolean;
+  onCheckedChange: (checked: boolean) => void;
   expanded: boolean;
   onTogglePreview: () => void;
 }) {
@@ -246,7 +256,8 @@ function DirectoryRow({
         borderBottom: '1px solid var(--mk-border-subtle)',
       }}>
       <Checkbox
-        value={item.publisher}
+        checked={checked}
+        onChange={event => onCheckedChange(event.target.checked)}
         disabled={disabled}
         aria-label={name}
         style={{marginTop: token.marginXXS}}

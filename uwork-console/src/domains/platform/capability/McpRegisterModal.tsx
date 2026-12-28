@@ -153,13 +153,16 @@ export interface ParsedCredentials {
 /**
  * JSON 解析结果 → 认证声明（F-03）：常见 {"headers":{"Authorization":"Bearer …"}} 识别为
  * bearer（固定 header 名 Authorization，凭证键净化为 API_TOKEN，值丢弃）；其余请求头按
- * 头名净化成合法凭证键走 custom-header；stdio 环境变量键原样。
+ * 头名净化成合法凭证键走 custom-header；stdio 环境变量键按同口径净化为合法凭证键。
  */
 export function credentialsFromParsed(parsed: ParsedMcpJson): ParsedCredentials {
   if (parsed.transport === 'stdio') {
     return {
       authType: 'none',
-      drafts: parsed.envKeys.map(key => ({...emptyCredentialKey(), key, name: key})),
+      drafts: parsed.envKeys.map(key => {
+        const sanitized = credentialKeyOfHeader(key);
+        return {...emptyCredentialKey(), key: sanitized, name: sanitized};
+      }),
     };
   }
   const isAuthorization = (name: string) => name.trim().toLowerCase() === 'authorization';

@@ -177,8 +177,8 @@ export default function PluginUploadModal({
         display_name: displayName.trim() || undefined,
         // 描述覆盖（V38）：仅当相对预填基线有改动才提交（写覆盖/清除）；未改动省略该键，
         // 避免把清单派生摘要误写成 summary_override 而冻结自动刷新（服务端缺省＝不写覆盖）。
-        summary: summary === (existing?.summary
-          ?? (staging.parse_result as PluginParseResultWithDefault).default_summary ?? '')
+        summary: summary.trim() === (existing?.summary
+          ?? (staging.parse_result as PluginParseResultWithDefault).default_summary ?? '').trim()
           ? undefined
           : summary,
         // 携带即改（空串＝清除）；沿用态未改动时回传原键

@@ -246,9 +246,25 @@ export function CapabilityCard({
             )
           )}
           {capability.kind === 'connector' && (
-            <Button type="text" size="small" onClick={() => setEditOpen(true)}>编辑连接</Button>
+            capability.status === 'retired' ? (
+              <Tooltip title="该连接器已下架，不能编辑连接">
+                <span>
+                  <Button type="text" size="small" disabled>编辑连接</Button>
+                </span>
+              </Tooltip>
+            ) : (
+              <Button type="text" size="small" onClick={() => setEditOpen(true)}>编辑连接</Button>
+            )
           )}
-          <Button type="text" size="small" onClick={() => onUpload(capability)}>上传新版</Button>
+          {capability.status === 'retired' ? (
+            <Tooltip title={`该${meta.label}已下架，不能上传新版本`}>
+              <span>
+                <Button type="text" size="small" disabled>上传新版</Button>
+              </span>
+            </Tooltip>
+          ) : (
+            <Button type="text" size="small" onClick={() => onUpload(capability)}>上传新版</Button>
+          )}
           <CapabilityActions capability={capability} onChanged={onChanged} />
           {/* 「···」：第三方来源「从上游刷新」；删除入口（D3，含已发布版本须先下架） */}
           <Dropdown

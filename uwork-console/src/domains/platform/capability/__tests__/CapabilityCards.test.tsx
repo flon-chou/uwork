@@ -182,6 +182,13 @@ describe('CapabilityCards', () => {
     expect(await screen.findByText('该技能已下架，不能编辑或发布草稿')).toBeInTheDocument();
   });
 
+  it('已下架连接器禁用编辑连接与上传新版', () => {
+    renderCard({...capability, kind: 'connector', status: 'retired'});
+
+    expect(screen.getByRole('button', {name: '编辑连接'})).toBeDisabled();
+    expect(screen.getByRole('button', {name: '上传新版'})).toBeDisabled();
+  });
+
   it('新建卡使用固定类型文案', async () => {
     const onClick = vi.fn();
     render(<CapabilityNewCard kind="connector" onClick={onClick} />);

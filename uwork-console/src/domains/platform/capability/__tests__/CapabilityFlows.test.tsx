@@ -183,6 +183,40 @@ describe('能力创建与详情', () => {
     await userEvent.click(screen.getByRole('button', {name: '编辑连接'}));
     expect(await screen.findByText('编辑连接 · 档案系统连接器')).toBeInTheDocument();
   });
+
+  it('已下架连接器禁用编辑连接与上传新版本，编辑信息保留', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(200, [])));
+    const onUpload = vi.fn();
+    renderDrawer({
+      ...capability,
+      capability_id: 'cap-connector',
+      kind: 'connector',
+      status: 'retired',
+      display_name: '档案系统连接器',
+    }, {onUpload});
+
+    expect(screen.getByRole('button', {name: '上传新版本'})).toBeDisabled();
+    const editConnector = screen.getByRole('button', {name: '编辑连接'});
+    expect(editConnector).toBeDisabled();
+    expect(screen.getByRole('button', {name: '编辑信息'})).toBeEnabled();
+    await userEvent.hover(editConnector);
+    expect(await screen.findByText('该连接器已下架，不能编辑连接')).toBeInTheDocument();
+    expect(onUpload).not.toHaveBeenCalled();
+  });
+
+  it('已下架插件禁用上传新版本，编辑信息保留', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(200, [])));
+    renderDrawer({
+      ...capability,
+      capability_id: 'cap-plugin',
+      kind: 'plugin',
+      status: 'retired',
+      display_name: '档案整理插件',
+    });
+
+    expect(screen.getByRole('button', {name: '上传新版本'})).toBeDisabled();
+    expect(screen.getByRole('button', {name: '编辑信息'})).toBeEnabled();
+  });
 });
 
 describe('详情抽屉内容预览（T1-3）', () => {

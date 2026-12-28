@@ -157,4 +157,18 @@ describe('PluginUploadModal（T3-2 描述预填）', () => {
     await waitFor(() => expect(confirmPluginUpload).toHaveBeenCalled());
     expect(vi.mocked(confirmPluginUpload).mock.calls[0][0].summary).toBeUndefined();
   });
+
+  it('基线按 trim 比较：仅首尾空白差异仍省略 summary', async () => {
+    vi.mocked(uploadPluginZip).mockResolvedValueOnce(staging({defaultSummary: '作者声明摘要 '}));
+    renderModal();
+    pickZip();
+
+    const box = await summaryBox();
+    fireEvent.change(box, {target: {value: '作者声明摘要'}});
+    fireEvent.change(screen.getByPlaceholderText('组织或作者标识'), {target: {value: 'uwork'}});
+    fireEvent.click(screen.getByRole('button', {name: /存为草稿/}));
+
+    await waitFor(() => expect(confirmPluginUpload).toHaveBeenCalled());
+    expect(vi.mocked(confirmPluginUpload).mock.calls[0][0].summary).toBeUndefined();
+  });
 });

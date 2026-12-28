@@ -360,7 +360,15 @@ export default function CapabilityDetailDrawer({
       width={720}
       footer={
         <Space>
-          <Button onClick={() => onUpload(capability)}>上传新版本</Button>
+          {capability.status === 'retired' ? (
+            <Tooltip title={`该${meta.label}已下架，不能上传新版本`}>
+              <span>
+                <Button disabled>上传新版本</Button>
+              </span>
+            </Tooltip>
+          ) : (
+            <Button onClick={() => onUpload(capability)}>上传新版本</Button>
+          )}
           {capability.kind === 'skill' && (
             capability.status === 'retired' ? (
               <Tooltip title="该技能已下架，不能编辑或发布草稿">
@@ -375,7 +383,15 @@ export default function CapabilityDetailDrawer({
             )
           )}
           {capability.kind === 'connector' && (
-            <Button onClick={() => setConnectorEditOpen(true)}>编辑连接</Button>
+            capability.status === 'retired' ? (
+              <Tooltip title="该连接器已下架，不能编辑连接">
+                <span>
+                  <Button disabled>编辑连接</Button>
+                </span>
+              </Tooltip>
+            ) : (
+              <Button onClick={() => setConnectorEditOpen(true)}>编辑连接</Button>
+            )
           )}
           <Button onClick={() => setEditOpen(true)}>编辑信息</Button>
           <CapabilityActions capability={capability} onChanged={onChanged} />

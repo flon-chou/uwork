@@ -134,6 +134,34 @@ describe('McpRegisterModal（R3）', () => {
     expect(JSON.stringify(payload)).not.toContain('sk-live-very-secret');
   });
 
+  it('JSON stdio 环境变量键按 header 同口径净化后提交', async () => {
+    renderModal();
+    await userEvent.click(screen.getByRole('radio', {name: 'JSON 粘贴'}));
+    fireEvent.change(screen.getByLabelText('JSON 配置'), {
+      target: {
+        value: JSON.stringify({
+          command: 'npx',
+          args: ['-y', 'pkg'],
+          env: {'api-key': 'secret-value', '123_TOKEN': 'secret-2'},
+        }),
+      },
+    });
+    fireEvent.change(screen.getByLabelText('名称'), {
+      target: {value: 'JSON stdio 服务器'},
+    });
+    submit();
+
+    await waitFor(() => expect(importManualMcp).toHaveBeenCalled());
+    const payload = vi.mocked(importManualMcp).mock.calls[0][0];
+    expect(payload.transport).toBe('stdio');
+    expect(payload.auth_type).toBe('none');
+    expect(payload.credential_keys).toEqual([
+      expect.objectContaining({key: 'API_KEY', name: 'API_KEY'}),
+      expect.objectContaining({key: 'K_123_TOKEN', name: 'K_123_TOKEN'}),
+    ]);
+    expect(JSON.stringify(payload)).not.toContain('secret-value');
+  });
+
   it('R4：图标随注册一次保存（保存时才上传注册，不再二次 PUT）', async () => {
     renderModal();
     fireEvent.change(screen.getByLabelText('名称'), {target: {value: '图标服务器'}});

@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import json
+import shutil
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+import pytest
 from agentscope.event import ReplyEndEvent
 from agentscope.message import HintBlock, TextBlock, ToolCallBlock, ToolResultState
 from agentscope.permission import PermissionBehavior, PermissionDecision
@@ -25,6 +28,8 @@ from uwork_kernel.platform.db import init_databases
 
 PLUGIN_ID = "aaaaaaaaaaaa"
 PLUGIN_NAME = "hooks-test"
+SEATBELT_OK = sys.platform == "darwin" and shutil.which("sandbox-exec") is not None
+pytestmark = pytest.mark.skipif(not SEATBELT_OK, reason="需要 macOS sandbox-exec")
 
 DENY_SCRIPT = (
     "cat > /dev/null\n"

@@ -113,6 +113,19 @@ def test_outer_invalid_raises_component_error(tmp_path: Path, payload: object) -
     assert excinfo.value.code == HOOKS_CONFIG_INVALID
 
 
+def test_bare_command_dash_prefix_rejected(tmp_path: Path) -> None:
+    _write_hooks(tmp_path, {
+        "PreToolUse": [
+            {"command": "-D"},
+            {"command": "--help"},
+            {"command": "./hooks/ok"},
+        ],
+    })
+    cfg = parse_hooks(tmp_path)
+    assert [h.command for h in cfg.events["PreToolUse"]] == ["./hooks/ok"]
+    assert len(cfg.skipped) == 2
+
+
 def test_hooks_json_must_be_regular_file(tmp_path: Path) -> None:
     (tmp_path / "hooks.json").mkdir()
     with pytest.raises(HooksManifestError) as excinfo:

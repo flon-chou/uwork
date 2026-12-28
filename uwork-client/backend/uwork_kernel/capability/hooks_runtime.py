@@ -162,6 +162,8 @@ async def run_hook(
         return HookResult(False, code=HOOK_HANDLER_FAILED, detail="spawn_failed")
     if result.exit_code == -1 and result.stderr.strip() == b"timed out":
         return HookResult(False, code=HOOK_HANDLER_FAILED, detail="timeout")
+    if result.exit_code == -1 and result.stderr.strip() == b"output limit exceeded":
+        return HookResult(False, code=HOOK_HANDLER_FAILED, detail="output_too_large")
     if not result.ok():
         return HookResult(False, code=HOOK_HANDLER_FAILED, detail="nonzero_exit")
     if len(result.stdout) > MAX_HOOK_OUTPUT_BYTES:

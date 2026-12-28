@@ -1,5 +1,5 @@
-"""官方 API 存在性哨兵：44 项（基础 30 + 2.0.12 采纳面 11 + 游标面 2
-+ 公开 AskUser 装配 1，架构 §8）。
+"""官方 API 存在性哨兵：45 项（基础 30 + 2.0.12 采纳面 11 + 游标面 2
++ 公开 AskUser 装配 1 + S2b 沙箱/生命周期 1，架构 §8）。
 
 符号→模块映射为 2026-11-18 对 agentscope==2.0.12 的实测结果。
 含私有模块的项（S-12/S-24/N-01）仅哨兵测试允许导入；
@@ -117,6 +117,17 @@ SYMBOL_ITEMS = [
             ("agentscope.classifier", "ClassifierUsage"),
         ],
     ),
+    (
+        "S-46",
+        [
+            ("agentscope.tool", "BackendBase"),
+            ("agentscope.tool", "LocalBackend"),
+            ("agentscope.tool", "ExecResult"),
+            ("agentscope.event", "ReplyEndEvent"),
+            ("agentscope.types", "ReplyFinishedReason"),
+            ("agentscope.message", "HintBlock"),
+        ],
+    ),
 ]
 
 # 2026-12-05 全生命周期整改新增依赖的官方 protected/公开成员面（子类覆写与混入截获点）。
@@ -201,7 +212,7 @@ def test_sentinel_registry_count():
     # 注册项＋独立哨兵测试（workspace_manager 隔离参数、LocalWorkspace instructions 参数、
     # LocalWorkspace list_skills 签名、ChatModelBase.Parameters、N-01～N-09、
     # ConfirmResult.rules、官方部分确认语义）
-    assert len(SYMBOL_ITEMS) + len(ASSEMBLY_ITEMS) + len(MEMBER_ITEMS) + 16 == 61
+    assert len(SYMBOL_ITEMS) + len(ASSEMBLY_ITEMS) + len(MEMBER_ITEMS) + 16 == 62
 
 
 def walk_routes(routes):

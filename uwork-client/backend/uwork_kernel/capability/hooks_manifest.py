@@ -131,8 +131,11 @@ def _valid_command(command: str, root: Path) -> bool:
         real_root = os.path.realpath(root)
         candidate = os.path.realpath(os.path.join(real_root, rest))
         return candidate != real_root and candidate.startswith(real_root + os.sep)
-    # 单 token bare 可执行名：不得含路径分隔符（绝对/相对路径须以 ./ 声明）
-    return "/" not in command and "\\" not in command and command not in (".", "..")
+    # 单 token bare 可执行名：不得含路径分隔符或 - 前缀（防选项/参数注入）
+    return (
+        "/" not in command and "\\" not in command
+        and command not in (".", "..") and not command.startswith("-")
+    )
 
 
 def resolve_command(command: str, plugin_root: str | Path) -> str:

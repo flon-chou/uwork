@@ -5,6 +5,7 @@ from __future__ import annotations
 import shutil
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 from agentscope.tool import BackendBase, Bash, ExecResult
@@ -84,6 +85,51 @@ def test_insufficient_enforced_fields_fail_closed(tmp_path: Path) -> None:
             asyncio.run(backend.exec_shell(["/bin/sh", "-c", "echo x"], cwd=str(cfg.plugin_root)))
     finally:
         backend_module.SeatbeltSandbox = original
+
+
+async def test_file_stream_and_metadata_primitives_gated(tmp_path: Path) -> None:
+    plugin = tmp_path / "plugin"
+    data = tmp_path / "data"
+    plugin.mkdir()
+    data.mkdir()
+    (plugin / "in.txt").write_text("hello\n", encoding="utf-8")
+    outside = tmp_path / "outside.txt"
+    outside.write_text("secret\n", encoding="utf-8")
+    cfg = SandboxConfig.for_plugin(plugin, data, mode=SandboxMode.SEATBELT)
+    backend = SandboxedBackend(
+        cfg, capability=SandboxCapability(True, SandboxMode.SEATBELT, ""))
+
+    async def _source() -> Any:
+        yield b"part-1"
+        yield b"part-2"
+
+    await backend.write_stream(str(data / "stream.txt"), _source())
+    assert (data / "stream.txt").read_bytes() == b"part-1part-2"
+    with pytest.raises(SandboxFilePolicyError):
+        await backend.write_stream(str(plugin / "bad.txt"), _source())
+
+    async def _drain(path: str) -> bytes:
+        chunks = [chunk async for chunk in backend.read_stream(path)]
+        return b"".join(chunks)
+
+    assert await _drain(str(plugin / "in.txt")) == b"hello\n"
+    with pytest.raises(SandboxFilePolicyError):
+        await _drain(str(outside))
+    for call in (
+        backend.file_exists(str(outside)),
+        backend.is_dir(str(tmp_path)),
+        backend.list_dir(str(tmp_path)),
+        backend.scandir(str(tmp_path)),
+        backend.stat(str(outside)),
+        backend.stat_mtime(str(outside)),
+    ):
+        with pytest.raises(SandboxFilePolicyError):
+            await call
+    assert await backend.file_exists(str(plugin / "in.txt")) is True
+    assert await backend.is_dir(str(plugin)) is True
+    assert await backend.list_dir(str(plugin)) == ["in.txt"]
+    assert (await backend.stat(str(plugin / "in.txt"))) is not None
+    assert await backend.stat_mtime(str(plugin / "in.txt")) is not None
 
 
 def test_file_primitives_policy_gate(tmp_path: Path) -> None:

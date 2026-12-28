@@ -6,7 +6,9 @@
 
 from __future__ import annotations
 
-from agentscope.tool import ExecResult, LocalBackend
+from collections.abc import AsyncIterator
+
+from agentscope.tool import DirEntry, ExecResult, LocalBackend
 
 from uwork_kernel.sandbox.base import LocalSandbox
 from uwork_kernel.sandbox.config import (
@@ -96,4 +98,46 @@ class SandboxedBackend(LocalBackend):
         if not self._config.is_writable(path):
             raise SandboxFilePolicyError("delete", path)
         await super().delete_path(path)
+
+    def _require_readable(self, path: str) -> None:
+        self._require_sandbox()
+        if not self._config.is_readable(path):
+            raise SandboxFilePolicyError("read", path)
+
+    async def write_stream(self, path: str, stream: AsyncIterator[bytes]) -> None:
+        self._require_sandbox()
+        if not self._config.is_writable(path):
+            raise SandboxFilePolicyError("write", path)
+        await super().write_stream(path, stream)
+
+    async def read_stream(
+        self, path: str, chunk_size: int = 1048576
+    ) -> AsyncIterator[bytes]:
+        self._require_readable(path)
+        async for chunk in super().read_stream(path, chunk_size):
+            yield chunk
+
+    async def file_exists(self, path: str) -> bool:
+        self._require_readable(path)
+        return await super().file_exists(path)
+
+    async def is_dir(self, path: str) -> bool:
+        self._require_readable(path)
+        return await super().is_dir(path)
+
+    async def list_dir(self, path: str, *, recursive: bool = False) -> list[str]:
+        self._require_readable(path)
+        return await super().list_dir(path, recursive=recursive)
+
+    async def scandir(self, path: str) -> list[DirEntry]:
+        self._require_readable(path)
+        return await super().scandir(path)
+
+    async def stat(self, path: str) -> DirEntry | None:
+        self._require_readable(path)
+        return await super().stat(path)
+
+    async def stat_mtime(self, path: str) -> float | None:
+        self._require_readable(path)
+        return await super().stat_mtime(path)
 

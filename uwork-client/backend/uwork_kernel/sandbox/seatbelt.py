@@ -35,7 +35,7 @@ def compile_seatbelt_profile(config: SandboxConfig) -> str:
         "(deny default)",
         "(allow process-exec*)",
         "(allow process-fork)",
-        "(allow signal)",
+        "(allow signal (target self))",
         "(allow sysctl-read)",
     ]
     for literal in SYSTEM_READ_LITERALS:

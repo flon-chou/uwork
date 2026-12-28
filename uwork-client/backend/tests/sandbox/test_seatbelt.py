@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import shutil
 import sys
 from pathlib import Path
@@ -38,6 +39,8 @@ def test_profile_is_deny_default_and_escapes_paths(tmp_path: Path) -> None:
     profile = compile_seatbelt_profile(cfg)
     assert "(deny default)" in profile
     assert "(deny network*)" in profile
+    assert "(allow signal (target self))" in profile
+    assert "(allow signal)" not in profile
     assert '(allow file-read* (literal "/"))' in profile
     # 引号路径必须转义注入
     escaped = str(plugin.resolve()).replace("\\", "\\\\").replace('"', '\\"')
@@ -121,6 +124,18 @@ async def test_network_denied(tmp_path: Path) -> None:
     )
     assert result.exit_code != 0
     assert result.timed_out is False
+
+
+@pytest.mark.skipif(not SEATBELT_OK, reason="需要 macOS sandbox-exec")
+async def test_seatbelt_signal_outside_denied(tmp_path: Path) -> None:
+    cfg, _, _ = _config(tmp_path)
+    sandbox = SeatbeltSandbox(cfg)
+    result = await sandbox.execute(
+        ["/bin/sh", "-c", f"kill -0 {os.getpid()} 2>/dev/null; echo rc=$?"],
+        cwd=cfg.plugin_root,
+        timeout=10,
+    )
+    assert "rc=0" not in result.stdout.decode()
 
 
 @pytest.mark.skipif(not SEATBELT_OK, reason="需要 macOS sandbox-exec")

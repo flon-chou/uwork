@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import shlex
+import shutil
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -37,6 +39,7 @@ from uwork_kernel.installer.core import CapabilityInstaller
 from uwork_kernel.platform.db import init_databases
 
 ACCOUNT = "qz4m2xk7ab3c"
+SEATBELT_OK = sys.platform == "darwin" and shutil.which("sandbox-exec") is not None
 
 SESSION_SCRIPT = """cat > /dev/null
 echo start >> "$PLUGIN_DATA/session.log"
@@ -150,6 +153,7 @@ class _Agent:
         self.react_config = SimpleNamespace(max_iters=8)
 
 
+@pytest.mark.skipif(not SEATBELT_OK, reason="需要 macOS sandbox-exec")
 async def test_s2b_plugin_five_events_end_to_end(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -259,6 +263,7 @@ async def _script_plugin(tmp_path: Path, name: str, body: str) -> tuple[Path, Pa
     return plugin, data
 
 
+@pytest.mark.skipif(not SEATBELT_OK, reason="需要 macOS sandbox-exec")
 async def test_sandbox_negative_outside_write_and_network_denied(tmp_path: Path) -> None:
     outside = tmp_path / "escaped.txt"
     plugin, data = await _script_plugin(

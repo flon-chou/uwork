@@ -1,5 +1,5 @@
 import { EventEmitter } from "node:events";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -11,10 +11,12 @@ const mocks = vi.hoisted(() => ({
     stderr: EventEmitter;
     kill: ReturnType<typeof vi.fn>;
   },
+  spawnOptions: null as null | { env?: Record<string, string> },
 }));
 
 vi.mock("node:child_process", () => ({
-  spawn: () => {
+  spawn: (_command: string, _args: string[], options?: { env?: Record<string, string> }) => {
+    mocks.spawnOptions = options ?? null;
     const child = new EventEmitter() as typeof mocks.child;
     child.exitCode = null;
     child.stderr = new EventEmitter();
@@ -32,6 +34,7 @@ vi.mock("../paths", () => ({
   logsDir: () => `${mocks.root}/logs`,
   crashDir: () => `${mocks.root}/crash`,
   tmpDir: () => `${mocks.root}/tmp`,
+  managedBinDir: () => `${mocks.root}/managed-bin`,
 }));
 vi.mock("../port-check", () => ({ isPortFree: async () => true }));
 
@@ -39,6 +42,7 @@ import { KernelSupervisor } from "../kernel";
 
 describe("KernelSupervisor 就绪回调", () => {
   beforeEach(() => {
+    mocks.spawnOptions = null;
     mocks.root = mkdtempSync(path.join(tmpdir(), "uw-kernel-ready-"));
     vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 200 })));
   });
@@ -58,5 +62,22 @@ describe("KernelSupervisor 就绪回调", () => {
     expect(port).toBeGreaterThan(0);
     expect(onReady).toHaveBeenCalledWith("account-a");
     await supervisor.stop();
+  });
+});
+
+describe("KernelSupervisor spawn PATH 前置 managed-bin", () => {
+  it("内核 spawn env 的 PATH 以 managed-bin 目录开头且目录已创建", async () => {
+    mocks.spawnOptions = null;
+    mocks.root = mkdtempSync(path.join(tmpdir(), "uw-kernel-path-"));
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 200 })));
+    const supervisor = new KernelSupervisor();
+    await supervisor.start("account-a");
+    const opts = mocks.spawnOptions as { env?: Record<string, string> } | null;
+    const env = opts?.env ?? {};
+    const first = (env.PATH ?? "").split(path.delimiter)[0];
+    expect(first).toBe(`${mocks.root}/managed-bin`);
+    expect(existsSync(`${mocks.root}/managed-bin`)).toBe(true);
+    await supervisor.stop();
+    rmSync(mocks.root, { recursive: true, force: true });
   });
 });

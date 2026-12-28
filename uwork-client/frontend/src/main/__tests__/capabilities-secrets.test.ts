@@ -60,7 +60,10 @@ vi.mock("../auth", () => ({
   supervisor: mocks.supervisor,
 }));
 
-vi.mock("../paths", () => ({ dataRoot: () => mocks.userData }));
+vi.mock("../paths", () => ({
+  dataRoot: () => mocks.userData,
+  managedBinDir: () => path.join(mocks.userData, "managed-bin"),
+}));
 
 import { registerCapabilitiesSecretsIpc } from "../capabilities-secrets";
 import { readConnectorSecrets, writeConnectorSecrets } from "../connector-secrets-store";

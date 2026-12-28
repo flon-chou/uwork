@@ -23,12 +23,14 @@ from __future__ import annotations
 import fnmatch
 import hashlib
 import ipaddress
+import json
 import os
 import socket
 import stat as stat_module
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlsplit
 
 from agentscope.permission import PermissionBehavior
@@ -279,3 +281,46 @@ class PathPolicy:
 
     def normalize_network_url(self, url: str) -> str:
         return normalize_network_url(url, resolve=self._url_resolver)
+
+
+def registered_cli_bins(data_root: Path | None = None) -> tuple[str, ...]:
+    """managed-bin 注册表快照中的 CLI bin 精确路径（无快照/坏快照=空，保守无豁免）。"""
+    root = data_root or runtime_paths.data_root()
+    manifest = root / "managed-bin" / "registry.json"
+    try:
+        raw: Any = json.loads(manifest.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return ()
+    entries = raw.get("entries") if isinstance(raw, dict) else None
+    if not isinstance(entries, list):
+        return ()
+    bins: list[str] = []
+    for item in entries:
+        if not isinstance(item, dict):
+            continue
+        bin_path = item.get("bin_path")
+        if isinstance(bin_path, str) and bin_path and os.path.isabs(bin_path):
+            bins.append(os.path.realpath(bin_path))
+    return tuple(sorted(set(bins)))
+
+
+def executable_allowed(
+    path: str,
+    data_root: Path | None = None,
+    *,
+    registered_bins: Sequence[str] | None = None,
+) -> bool:
+    """执行面判定：仅登记 CLI bin 的 realpath 精确命中豁免 capabilities 硬拒树。
+
+    不做 ``capabilities`` 子串全豁免；``hard_denied`` 用于读/写工具的口径不变。
+    """
+    root = data_root or runtime_paths.data_root()
+    normalized = os.path.realpath(path)
+    bins = (
+        registered_cli_bins(root)
+        if registered_bins is None
+        else tuple(os.path.realpath(item) for item in registered_bins)
+    )
+    if normalized in bins:
+        return True
+    return not hard_denied(path, root)

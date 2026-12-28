@@ -37,6 +37,7 @@ vi.mock("../paths", () => ({
   logsDir: () => `${mocks.root}/logs`,
   crashDir: () => `${mocks.root}/crash`,
   tmpDir: () => `${mocks.root}/tmp`,
+  managedBinDir: () => `${mocks.root}/managed-bin`,
 }));
 vi.mock("../port-check", () => ({ isPortFree: async () => true }));
 

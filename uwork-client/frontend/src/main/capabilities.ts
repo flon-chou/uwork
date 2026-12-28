@@ -24,6 +24,7 @@ import { capabilityDownloadsDir, dataRoot } from "./paths";
 import { reservePath, releasePath } from "./local-data";
 import { deliverBackgroundEvent } from "./notifications";
 import { projectReference } from "./chat-monitor-projection";
+import { refreshManagedBinForAccount } from "./managed-bin";
 import type { SlashCommand } from "../shared/chat-capabilities";
 import { withTraceHeader } from "./trace";
 
@@ -291,6 +292,7 @@ export function registerCapabilitiesIpc(): void {
             title: ok ? "能力安装或更新完成" : "能力安装或更新失败",
             body: `${item.capability_id} ${item.version}`,
           });
+          if (ok) await refreshManagedBinForAccount(accountId);
         }
         return result;
       } finally {
@@ -476,6 +478,7 @@ export function registerCapabilitiesIpc(): void {
             title: ok ? "能力导入完成" : "能力导入失败",
             body: `${capabilityId} ${version}`,
           });
+          if (ok) await refreshManagedBinForAccount(accountId);
         }
         return result;
       } finally {
@@ -488,17 +491,22 @@ export function registerCapabilitiesIpc(): void {
   ipcMain.handle(
     "capabilities:setEnabled",
     async (_e, capabilityId: string, enabled: boolean, spaceId?: string | null): Promise<IpcResult> => {
-      if (activeAccountId() === null) return { status: 401, body: { detail: "未登录" } };
+      const accountId = activeAccountId();
+      if (accountId === null) return { status: 401, body: { detail: "未登录" } };
       const token = await currentBearerToken();
       if (token === null) return { status: 401, body: { detail: "会话失效，请重新登录" } };
       const spaceQuery = typeof spaceId === "string" && spaceId !== ""
         ? `?space_id=${encodeURIComponent(spaceId)}`
         : "";
-      return kernelTicketJson(
+      const result = await kernelTicketJson(
         `/v1/capabilities/${encodeURIComponent(capabilityId)}/${enabled ? "enable" : "disable"}${spaceQuery}`,
         {},
         { "x-uwork-cloud-token": token },
       );
+      if (result.status >= 200 && result.status < 300) {
+        await refreshManagedBinForAccount(accountId);
+      }
+      return result;
     },
   );
 
@@ -506,10 +514,15 @@ export function registerCapabilitiesIpc(): void {
   ipcMain.handle(
     "capabilities:uninstall",
     async (_e, capabilityId: string): Promise<IpcResult> => {
-      if (activeAccountId() === null) return { status: 401, body: { detail: "未登录" } };
-      return kernelTicketJson(
+      const accountId = activeAccountId();
+      if (accountId === null) return { status: 401, body: { detail: "未登录" } };
+      const result = await kernelTicketJson(
         `/v1/capabilities/${encodeURIComponent(capabilityId)}/uninstall`, {},
       );
+      if (result.status >= 200 && result.status < 300) {
+        await refreshManagedBinForAccount(accountId);
+      }
+      return result;
     },
   );
 }

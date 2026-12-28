@@ -44,8 +44,10 @@ class CapabilityRoundMiddleware(MiddlewareBase):
         workspace: Any,
         bus: MessageBus,
         spaces: Any,
+        cli_runtime: Any = None,
     ) -> None:
         self.directory, self.account, self.session = directory, account_id, session_id
+        self.cli_runtime = cli_runtime
         self.skill_store = skill_store
         self.workspace, self.bus, self.agent_id = workspace, bus, agent_id
         self.pending, self.dispatches = PendingReplyStore(db_path), ChatStore(db_path)
@@ -75,6 +77,8 @@ class CapabilityRoundMiddleware(MiddlewareBase):
     async def on_reply(
         self, agent: Any, input_kwargs: dict[str, Any], next_handler: Callable[..., Any]
     ) -> AsyncGenerator[Any, None]:
+        if self.cli_runtime is not None:
+            self.cli_runtime.refresh()  # 每轮按当前启停/凭证刷新 CLI env 注入
         inputs = input_kwargs.get("inputs")
         continuation = event_type(inputs) in (
             "USER_CONFIRM_RESULT",
@@ -296,7 +300,7 @@ class CapabilityRoundMiddleware(MiddlewareBase):
 
 def build_capability_round_factory(
     directory: ReferenceDirectory, skill_store: SkillStore, *,
-    db_path: Path, bus: MessageBus, spaces: Any
+    db_path: Path, bus: MessageBus, spaces: Any, cli_runtime: Any = None
 ) -> Callable[..., Any]:
     """公开中间件工厂：每轮实例装配与观测，不修改共享工作区持久设置。"""
 

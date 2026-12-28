@@ -9,6 +9,7 @@
 import { app, ipcMain, safeStorage } from "electron";
 import { activeAccountId, kernelTicketJson, supervisor } from "./auth";
 import { registeredDeviceId } from "./device";
+import { refreshManagedBinForAccount } from "./managed-bin";
 import {
   type ConnectorDeclaration,
   type ConnectorSecretEntries,
@@ -130,7 +131,11 @@ async function pushSecrets(
   // 票据通道以 body 存在判定 POST；内核推送端点 PUT/POST 同义
   const result = await kernelTicketJson("/v1/connector-secrets", { secrets }, {}, accountId);
   if (!anchored()) return false;  // 发送后切号：结果不作数、不清标记
-  if (result.status === 200) {
+  // CLI 凭证新管道：复用同一密文读面，内核只接受已声明 CLI key_ref
+  const cliResult = await kernelTicketJson("/v1/cli-secrets", { secrets }, {}, accountId);
+  if (!anchored()) return false;
+  const ok = result.status === 200 && cliResult.status === 200;
+  if (ok) {
     cancelPendingRetry(accountId);
     if (read.pendingPush) {
       // B4：清标记只更新标记——按新读条目回写，绝不回写推送前的旧 entries
@@ -142,7 +147,7 @@ async function pushSecrets(
       }
     }
   }
-  return result.status === 200;
+  return ok;
 }
 
 async function pushAllSecrets(accountId: string | null): Promise<void> {
@@ -181,6 +186,7 @@ export function registerCapabilitiesSecretsIpc(): void {
     // 凭证推给新运行时；登录落定前（active 尚未置位）内核已是该账号即补推本账号凭证。
     if (accountId === null || !kernelAnchored(accountId)) return;
     await pushAllSecrets(accountId);
+    await refreshManagedBinForAccount(accountId);
   };
 
   // 授权三态清单（声明来自内核 connector.json；状态来自本地安全存储）
@@ -251,6 +257,7 @@ export function registerCapabilitiesSecretsIpc(): void {
           await markPushPending(accountId, entries).catch(() => undefined);
           schedulePendingRetry(accountId);  // M3：失败即排有界退避补推
         }
+        await refreshManagedBinForAccount(accountId);
         return {
           status: 200,
           body: {
@@ -295,6 +302,7 @@ export function registerCapabilitiesSecretsIpc(): void {
           await markPushPending(accountId, entries).catch(() => undefined);
           schedulePendingRetry(accountId);  // M3：失败即排有界退避补推
         }
+        await refreshManagedBinForAccount(accountId);
         return {
           status: 200,
           body: {

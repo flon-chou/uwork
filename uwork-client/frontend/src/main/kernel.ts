@@ -2,7 +2,8 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { createHmac, randomBytes } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
-import { dataRoot, logsDir } from "./paths";
+import { dataRoot, logsDir, managedBinDir } from "./paths";
+import { prependManagedBin } from "./managed-bin";
 import { defaultBasePathFor, ensureDeviceSettingsInitialized } from "./settings";
 import { isPortFree } from "./port-check";
 import { ARTIFACT_PUBLIC_KEY } from "./artifact-key";
@@ -97,6 +98,8 @@ export class KernelSupervisor {
     const kernelProject = path.resolve(clientRoot, "..", "backend");
     const root = dataRoot();
     mkdirSync(root, { recursive: true });
+    const managedBin = managedBinDir();
+    mkdirSync(managedBin, { recursive: true });
     const args = [
       "run",
       "--project",
@@ -120,6 +123,7 @@ export class KernelSupervisor {
         UWORK_KERNEL_PARENT_WATCH: "1",
         UWORK_KERNEL_SECRET: this.secret.toString("base64"),
         UWORK_DATA_ROOT: root,
+        PATH: prependManagedBin(managedBin, process.env.PATH),
         UWORK_LOG_LEVEL: resolvedLogLevel(),
         UWORK_SERVER_URL: process.env.UWORK_SERVER_URL ?? "http://127.0.0.1:8080",
         UWORK_PLATFORM_PUBLIC_KEY:

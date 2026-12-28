@@ -41,6 +41,7 @@ from uwork_kernel.assembly.workspace_instance import (
 )
 from uwork_kernel.attachment.policy import build_attachment_assembly
 from uwork_kernel.capability.assembly import AssemblyInput, RuntimeAssembly
+from uwork_kernel.capability.cli_runtime import CliRuntime
 from uwork_kernel.capability.org import org_default
 from uwork_kernel.capability.references import build_reference_directory
 from uwork_kernel.capability.round import build_capability_round_factory
@@ -253,6 +254,9 @@ def build_app(
         space_execution_root.purge_official_skill_partitions(account_dir)
         space_execution_root.purge_legacy_mcp_files(account_dir)
         secrets_store = ConnectorSecretStore()  # C2：主进程推送的内存副本（不落盘）
+        cli_secret_store = ConnectorSecretStore()  # CLI 凭证新管道（复用读面，独立内存实例）
+        cli_runtime = CliRuntime(assembly_input, secret_fetch=cli_secret_store.fetch)
+        cli_runtime.refresh()
         spawn_tokens, launcher = build_indirection(  # §3.18 stdio spawn-env 间接层
             secret=secret, account_id=account_id, kernel_base_url=kernel_base_url)
         references = build_reference_directory(
@@ -263,7 +267,7 @@ def build_app(
             runtime_paths.account_skills_dir(account_id), references)
         capability_round_factory = build_capability_round_factory(
             references, skill_store, db_path=platform_db, bus=message_bus,
-            spaces=spaces_manager)
+            spaces=spaces_manager, cli_runtime=cli_runtime)
         connectors = ConnectorRuntime(basedir=account_dir, user_id=account_id,
                                       default_mcps=LiveSeedList(),
                                       secret_fetch=secrets_store.fetch,
@@ -456,7 +460,8 @@ def build_app(
             connectors=connectors, secrets_store=secrets_store, launcher=launcher,
             spawn_tokens=spawn_tokens, server_url=server_url, secret=secret,
             auth_state=auth_state, org_fetch=org_fetch,
-            kb_jobs_provider=build_kb_jobs_provider(kb_runtime))
+            kb_jobs_provider=build_kb_jobs_provider(kb_runtime),
+            cli_runtime=cli_runtime, cli_secret_store=cli_secret_store)
     app.add_middleware(LocalDataQuiesceMiddleware)
     app.add_middleware(observability.TraceIdMiddleware)
     observability.install_http_exception_handler(app)

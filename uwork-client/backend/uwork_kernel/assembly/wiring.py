@@ -8,7 +8,10 @@ from typing import Any
 
 from fastapi import FastAPI
 
-from uwork_kernel.api.capabilities import build_enable_disable_router
+from uwork_kernel.api.capabilities import (
+    build_cli_runtime_router,
+    build_enable_disable_router,
+)
 from uwork_kernel.api.capability_cleanup import build_capability_cleanup_router
 from uwork_kernel.api.connector_secrets import build_connector_secrets_router
 from uwork_kernel.api.custom import build_custom_router
@@ -18,6 +21,7 @@ from uwork_kernel.api.local_data import build_local_data_router
 from uwork_kernel.api.spawn_env import build_spawn_env_router
 from uwork_kernel.assembly.cli import load_platform_public_key
 from uwork_kernel.capability.assembly import AssemblyInput, RuntimeAssembly
+from uwork_kernel.capability.cli_runtime import CliRuntime
 from uwork_kernel.capability.org import OrgFetch
 from uwork_kernel.connector.launcher import LauncherFactory
 from uwork_kernel.connector.runtime import ConnectorRuntime
@@ -50,6 +54,8 @@ def register_capability_routers(
     auth_state: RuntimeAuthState,
     org_fetch: OrgFetch,
     kb_jobs_provider: Any | None = None,
+    cli_runtime: CliRuntime | None = None,
+    cli_secret_store: ConnectorSecretStore | None = None,
 ) -> None:
     """安装/自定义/迁移/专家/凭证/启停路由：账号级变更锁共享（M2）。"""
     platform_public_key = load_platform_public_key()
@@ -92,3 +98,5 @@ def register_capability_routers(
     app.include_router(build_enable_disable_router(
         assembly_input, org_fetch=org_fetch, runtime=runtime_assembly,
         mutation_lock=mutation_lock))
+    if cli_runtime is not None and cli_secret_store is not None:
+        app.include_router(build_cli_runtime_router(cli_runtime, cli_secret_store))

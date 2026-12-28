@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 
 from fastapi import APIRouter, HTTPException, Request
+from pydantic import BaseModel
 
 from uwork_kernel.capability.assembly import (
     CAPABILITY_NOT_INSTALLED,
@@ -18,7 +19,9 @@ from uwork_kernel.capability.assembly import (
     apply_enable_disable,
     set_enabled_local,
 )
+from uwork_kernel.capability.cli_runtime import CliRuntime
 from uwork_kernel.capability.org import OrgFetch
+from uwork_kernel.connector.secrets import ConnectorSecretStore
 
 _STATUS_BY_CODE = {CAPABILITY_POLICY_DENIED: 403}
 
@@ -72,5 +75,41 @@ def build_enable_disable_router(
     async def disable_capability(capability_id: str, request: Request,
                                  space_id: str | None = None) -> dict[str, object]:
         return await _handle(capability_id, request, False, space_id)
+
+    return router
+
+
+class CliSecretsPayload(BaseModel):
+    """CLI 凭证推送载荷（全量映射；只含 key_ref→值）。"""
+
+    secrets: dict[str, str] = {}
+
+
+def build_cli_runtime_router(
+    runtime: CliRuntime, store: ConnectorSecretStore
+) -> APIRouter:
+    """CLI 注册表读取与凭证推送（§3.20.7；只接受已声明 key_ref，零回显）。"""
+    router = APIRouter()
+
+    @router.get("/v1/capabilities/cli")
+    def get_cli_registry() -> dict[str, object]:
+        runtime.refresh()
+        return runtime.registry()
+
+    @router.get("/v1/cli-secrets")
+    def list_cli_declarations() -> dict[str, object]:
+        return {"components": runtime.declarations()}
+
+    @router.put("/v1/cli-secrets")
+    @router.post("/v1/cli-secrets")
+    def push_cli_secrets(payload: CliSecretsPayload) -> dict[str, object]:
+        declared = runtime.declared_key_refs()
+        accepted = {
+            ref: value for ref, value in payload.secrets.items()
+            if ref in declared and value != ""
+        }
+        stored = store.replace(accepted)
+        runtime.refresh()
+        return {"status": "ok", "stored": stored}
 
     return router

@@ -54,9 +54,12 @@ describe("capabilities:setEnabled", () => {
   it("space_id 为空串或 null 时不追加查询参数", async () => {
     await invoke("capabilities:setEnabled", "cap-1", false, "");
     await invoke("capabilities:setEnabled", "cap-1", false, null);
-    expect(mocks.kernelTicketJson).toHaveBeenNthCalledWith(
-      1, "/v1/capabilities/cap-1/disable", {}, { "x-uwork-cloud-token": "bearer-token" });
-    expect(mocks.kernelTicketJson).toHaveBeenNthCalledWith(
-      2, "/v1/capabilities/cap-1/disable", {}, { "x-uwork-cloud-token": "bearer-token" });
+    const disableCalls = mocks.kernelTicketJson.mock.calls.filter(
+      (call) => (call as unknown[])[0] === "/v1/capabilities/cap-1/disable");
+    expect(disableCalls).toHaveLength(2);
+    expect(disableCalls[0]).toEqual([
+      "/v1/capabilities/cap-1/disable", {}, { "x-uwork-cloud-token": "bearer-token" }]);
+    expect(disableCalls[1]).toEqual([
+      "/v1/capabilities/cap-1/disable", {}, { "x-uwork-cloud-token": "bearer-token" }]);
   });
 });

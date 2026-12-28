@@ -1502,10 +1502,11 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
 
   /** 产物目录草稿导入桥（§3.12.4）：附件校验后暂存入 cache/，深链预填导入弹窗。 */
   const importDraft = (resource: MonitorResource): void => {
-    if (resource.attachment_id === undefined) return;
+    const attachmentId = resource.attachment_id;
+    if (attachmentId === undefined) return;
     void (async () => {
       try {
-        const staged = await window.uwork.capabilities.stageDraft(resource.attachment_id as string);
+        const staged = await window.uwork.capabilities.stageDraft(attachmentId);
         if (staged.status !== 200 || typeof staged.body.archive_path !== "string") {
           message.error("草稿暂存失败，请稍后重试");
           return;

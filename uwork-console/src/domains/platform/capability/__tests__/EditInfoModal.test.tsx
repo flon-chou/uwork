@@ -117,13 +117,51 @@ describe('EditInfoModal（M10 图标保留）', () => {
       'cap-skill-1',
       expect.objectContaining({
         display_name: '技能创建',
-        summary: '摘要',
+        // 描述未改动且无覆盖：提交空串（不把它派生值误写成覆盖而冻结自动刷新）
+        summary: '',
         category_code: '',
         icon_key: 'icon-keep',
       }),
     ));
     const body = vi.mocked(updateCapabilityInfo).mock.calls[0][1];
     expect(body).not.toHaveProperty('name');
+  });
+
+  it('未改描述且存在覆盖：回传既有覆盖（保留，不清除）', async () => {
+    const client = new QueryClient({defaultOptions: {queries: {retry: false}}});
+    render(
+      <QueryClientProvider client={client}>
+        <AntdApp>
+          <EditInfoModal
+            capability={{...capability, summary: '运营覆盖', summary_override: '运营覆盖'}}
+            open
+            onClose={vi.fn()}
+            onSaved={vi.fn()}
+          />
+        </AntdApp>
+      </QueryClientProvider>,
+    );
+    await screen.findByText('编辑信息');
+
+    fireEvent.click(screen.getByRole('button', {name: /保\s*存/}));
+
+    await waitFor(() => expect(updateCapabilityInfo).toHaveBeenCalledWith(
+      'cap-skill-1',
+      expect.objectContaining({summary: '运营覆盖'}),
+    ));
+  });
+
+  it('改动描述：提交新值写覆盖', async () => {
+    renderModal();
+    await screen.findByText('编辑信息');
+
+    fireEvent.change(screen.getByLabelText('描述'), {target: {value: '新运营描述'}});
+    fireEvent.click(screen.getByRole('button', {name: /保\s*存/}));
+
+    await waitFor(() => expect(updateCapabilityInfo).toHaveBeenCalledWith(
+      'cap-skill-1',
+      expect.objectContaining({summary: '新运营描述'}),
+    ));
   });
 
   it('展示名称为空时提示且不提交', async () => {

@@ -64,10 +64,16 @@ export default function EditInfoModal({
       // R4：保存时才注册新图标（取消不改动资产）；上传失败停留表单并可见
       const iconKey = await resolveIconSelection(
         capability.icon_key ?? null, iconSelection);
+      // 描述覆盖（V38）：仅当运营改动了描述才写覆盖；未改动时回传既有覆盖（无覆盖留空），
+      // 避免把派生描述误写成 summary_override 而冻结自动刷新（与 ConnectorEditModal 同口径）。
+      const baseline = capability.summary ?? '';
+      const summaryPayload = summary === baseline
+        ? (capability.summary_override ?? '')
+        : summary;
       await updateCapabilityInfo(capability.capability_id, {
         display_name: displayName.trim(),
-        summary,
-        // 空串＝清除分类/摘要（null 会被服务端理解为未提供）
+        summary: summaryPayload,
+        // 空串＝清除分类/描述覆盖（恢复自动派生）
         category_code: categoryCode ?? '',
         // D5：图标随编辑信息保存（携带空串＝清除；服务端校验须命中本地注册表）
         icon_key: iconKey ?? '',
@@ -159,6 +165,7 @@ export default function EditInfoModal({
               value={summary}
               rows={3}
               maxLength={1000}
+              aria-label="描述"
               placeholder="一句话说明能力用途（可留空）"
               onChange={event => setSummary(event.target.value)}
             />

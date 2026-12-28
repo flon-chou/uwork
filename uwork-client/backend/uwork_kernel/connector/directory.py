@@ -100,7 +100,7 @@ def _effective_transport(mcp_type: str, url: str | None) -> str:
 def _parse_transport(
     capability_id: str, mcp_type: str, raw_transport: object, url: str | None
 ) -> str:
-    """消费显式 transport 并与官方 URL 路径启发式校验一致（不改写 URL/不 monkeypatch）。"""
+    """消费显式 transport 并与官方 URL 路径启发式校验一致（不改写 URL、不改官方实现）。"""
     if mcp_type == "stdio":
         if raw_transport is not None and raw_transport != "stdio":
             raise ConnectorError(

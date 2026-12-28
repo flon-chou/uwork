@@ -13,8 +13,11 @@ import re
 import shutil
 from pathlib import Path, PurePosixPath
 from typing import Any
-from urllib.parse import urlsplit
 
+from uwork_kernel.capability.connector_normalize import (
+    effective_transport,
+    mask_header_values,
+)
 from uwork_kernel.capability.dialect import (
     CAPABILITY_DIALECT_INVALID,
     DialectError,
@@ -221,8 +224,7 @@ def _normalize_server(name: str, cfg: dict[str, Any]) -> dict[str, Any]:
         if isinstance(cwd, str) and cwd.strip():
             server["cwd"] = cwd
     elif isinstance(url, str) and url.startswith(("http://", "https://")):
-        transport = "sse" if _is_sse_url(url) else "streamable-http"
-        server = {"type": transport, "url": url}
+        server = {"type": effective_transport("http", url), "url": url}
         timeout = cfg.get("timeout")
         if isinstance(timeout, (int, float)) and not isinstance(timeout, bool):
             server["timeout"] = float(timeout)
@@ -236,23 +238,10 @@ def _normalize_server(name: str, cfg: dict[str, Any]) -> dict[str, Any]:
             continue
         if field_name == "headers":
             # 只留 Bearer 方案前缀供提取器推导 auth_type=bearer（非凭证值；§3.10 零明文）
-            server[field_name] = {
-                str(key): (
-                    "Bearer "
-                    if isinstance(value, str) and value.strip().lower().startswith("bearer")
-                    else ""
-                )
-                for key, value in values.items()
-            }
+            server[field_name] = mask_header_values(values)
         else:
             server[field_name] = {str(key): "" for key in values}
     return server
-
-
-def _is_sse_url(url: str) -> bool:
-    """与官方客户端 URL 路径启发式及 ConnectorDirectory 解析校验同锚。"""
-    path = urlsplit(url).path
-    return path.endswith("/sse") or path.endswith("/messages/")
 
 
 def _collect_skipped(payload: Path, dialect: str, skipped: set[str]) -> None:

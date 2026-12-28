@@ -11,6 +11,13 @@ import json
 from pathlib import PurePosixPath
 from typing import Any
 
+from uwork_kernel.capability.connector_normalize import (
+    AUTH_TYPES,
+    HTTP_TRANSPORTS,
+    effective_transport,
+    placeholder_headers,
+    resolve_auth_type,
+)
 from uwork_kernel.capability.plugin_manifest import (
     EXTENSION_NAMESPACE,
     MCP_SCHEMA_1_1_0,
@@ -113,6 +120,10 @@ def _stage_connector(comp: dict[str, object], comp_files: dict[object, object],
     if not isinstance(name, str) or not name.strip() or name in servers:
         raise PluginFormError(CAPABILITY_CUSTOM_INVALID, f"插件连接器组件名非法：{name!r}")
     mcp_type = manifest.get("mcp_type")
+    auth_raw = manifest.get("auth_type")
+    if auth_raw is not None and auth_raw not in AUTH_TYPES:
+        raise PluginFormError(
+            CAPABILITY_CUSTOM_INVALID, f"连接器组件 auth_type 非法：{auth_raw!r}")
     server: dict[str, object] = {}
     if mcp_type == "stdio":
         command = manifest.get("command")
@@ -130,18 +141,22 @@ def _stage_connector(comp: dict[str, object], comp_files: dict[object, object],
             raise PluginFormError(CAPABILITY_CUSTOM_INVALID, "连接器组件 url 非法")
         transport = manifest.get("transport")
         server.update(
-            type=transport if transport in ("streamable-http", "sse") else "streamable-http",
+            type=(transport if transport in HTTP_TRANSPORTS
+                  else effective_transport("http", url)),
             url=url,
         )
         if isinstance(manifest.get("timeout"), (int, float)):
             server["timeout"] = float(manifest["timeout"])
     else:
         raise PluginFormError(CAPABILITY_CUSTOM_INVALID, "连接器组件 mcp_type 须为 stdio/http")
+    auth_type = resolve_auth_type(auth_raw, manifest.get("headers_key_refs"))
     for field_name, target in (("env_key_refs", "env"), ("headers_key_refs", "headers")):
         refs = manifest.get(field_name)
         if isinstance(refs, dict) and refs:
-            # 标准 mcp.json env/headers 值不复制（§3.10 零明文）；提取器只取键名转 key_ref
-            server[target] = {str(key): "" for key in refs}
+            # 标准 mcp.json env/headers 值不复制（§3.10 零明文）；headers 仅保留方案前缀
+            server[target] = (
+                placeholder_headers(refs, auth_type=auth_type)
+                if target == "headers" else {str(key): "" for key in refs})
     servers[name] = server
     return name
 

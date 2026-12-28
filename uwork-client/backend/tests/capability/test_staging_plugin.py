@@ -62,6 +62,113 @@ def test_build_plugin_form_files_standard_container() -> None:
     assert mcp["mcpServers"]["srv"]["env"] == {"TOKEN": ""}  # 值不复制
 
 
+def test_build_plugin_form_files_http_sse_url_transport_heuristic() -> None:
+    payload: dict[str, object] = {
+        "kind": "plugin",
+        "display_name": "SSE 组合",
+        "components": [
+            {
+                "kind": "connector",
+                "files": {
+                    "connector.json": json.dumps({
+                        "name": "evt",
+                        "mcp_type": "http",
+                        "url": "https://mcp.example.invalid/sse",
+                    })
+                },
+            },
+            {
+                "kind": "connector",
+                "files": {
+                    "connector.json": json.dumps({
+                        "name": "msg",
+                        "mcp_type": "http",
+                        "url": "https://mcp.example.invalid/messages/",
+                    })
+                },
+            },
+            {
+                "kind": "connector",
+                "files": {
+                    "connector.json": json.dumps({
+                        "name": "plain",
+                        "mcp_type": "http",
+                        "url": "https://mcp.example.invalid/mcp",
+                    })
+                },
+            },
+        ],
+    }
+    files = build_plugin_form_files(payload, display="SSE 组合", cid="pluginaaaaa2",
+                                    version="1.0.0")
+    servers = json.loads(files["mcp.json"])["mcpServers"]
+    assert servers["evt"]["type"] == "sse"
+    assert servers["msg"]["type"] == "sse"
+    assert servers["plain"]["type"] == "streamable-http"
+
+
+def test_build_plugin_form_files_bearer_header_prefix_preserved() -> None:
+    payload: dict[str, object] = {
+        "kind": "plugin",
+        "display_name": "Bearer 组合",
+        "components": [
+            {
+                "kind": "connector",
+                "files": {
+                    "connector.json": json.dumps({
+                        "name": "auth",
+                        "mcp_type": "http",
+                        "url": "https://mcp.example.invalid/mcp",
+                        "auth_type": "bearer",
+                        "headers_key_refs": {
+                            "Authorization": "uwork:connector:old:AUTHORIZATION",
+                        },
+                    })
+                },
+            },
+            {
+                "kind": "connector",
+                "files": {
+                    "connector.json": json.dumps({
+                        "name": "derived",
+                        "mcp_type": "http",
+                        "url": "https://mcp.example.invalid/mcp",
+                        "headers_key_refs": {
+                            "Authorization": "uwork:connector:old:AUTHORIZATION",
+                            "X-Trace": "uwork:connector:old:X_TRACE",
+                        },
+                    })
+                },
+            },
+            {
+                "kind": "connector",
+                "files": {
+                    "connector.json": json.dumps({
+                        "name": "custom",
+                        "mcp_type": "http",
+                        "url": "https://mcp.example.invalid/mcp",
+                        "auth_type": "custom-header",
+                        "headers_key_refs": {
+                            "X-Api-Key": "uwork:connector:old:X_API_KEY",
+                        },
+                    })
+                },
+            },
+        ],
+    }
+    files = build_plugin_form_files(payload, display="Bearer 组合", cid="pluginaaaaa2",
+                                    version="1.0.0")
+    servers = json.loads(files["mcp.json"])["mcpServers"]
+    assert servers["auth"]["headers"] == {"Authorization": "Bearer "}
+    assert servers["derived"]["headers"] == {
+        "Authorization": "Bearer ", "X-Trace": "",
+    }
+    assert servers["custom"]["headers"] == {"X-Api-Key": ""}
+    # 零凭证值落盘
+    raw = files["mcp.json"].decode()
+    assert "uwork:connector" not in raw
+
+
 def test_build_plugin_form_files_requires_components() -> None:
     with pytest.raises(PluginFormError):
         build_plugin_form_files({"kind": "plugin"}, display="P", cid="pluginaaaaa2",

@@ -14,6 +14,7 @@ import zipfile
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from uwork_kernel.capability.connector_normalize import derive_auth_type_from_headers
 from uwork_kernel.capability.plugin_manifest import (
     CAPABILITY_MANIFEST_INVALID,
     ComponentDecl,
@@ -83,7 +84,7 @@ def _connector_manifest(cid: str, server: McpComponent) -> dict[str, Any]:
     manifest: dict[str, Any] = {
         "name": server.name[:128],
         "transport": server.transport,
-        "auth_type": _derive_auth_type(cfg.get("headers")),
+        "auth_type": derive_auth_type_from_headers(cfg.get("headers")),
     }
     if server.transport == "stdio":
         manifest["mcp_type"] = "stdio"
@@ -120,20 +121,6 @@ def _connector_manifest(cid: str, server: McpComponent) -> dict[str, Any]:
     if keys:
         manifest["credential_keys"] = keys
     return manifest
-
-
-def _derive_auth_type(headers: object) -> str:
-    """由 mcp.json headers 声明推导认证方式（只读声明值，不复制凭证）。"""
-    if not isinstance(headers, dict) or not headers:
-        return "none"
-    for raw_name, value in headers.items():
-        if (
-            str(raw_name).lower() == "authorization"
-            and isinstance(value, str)
-            and value.strip().lower().startswith("bearer")
-        ):
-            return "bearer"
-    return "custom-header"
 
 
 def _credential_key(name: str) -> str:

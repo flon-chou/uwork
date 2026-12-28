@@ -26,17 +26,20 @@ import re
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from urllib.parse import urlsplit
 
 from agentscope.mcp import HttpMCPConfig, MCPClient, StdioMCPConfig
 
+from uwork_kernel.capability.connector_normalize import (
+    AUTH_TYPES,
+    HTTP_TRANSPORTS,
+    derive_auth_type_from_key_refs,
+    effective_transport,
+)
 from uwork_kernel.platform.errors import CodeMessageError
 
 CONNECTOR_CREDENTIAL_IN_MANIFEST = "CONNECTOR_CREDENTIAL_IN_MANIFEST"
 CONNECTOR_MANIFEST_INVALID = "CONNECTOR_MANIFEST_INVALID"
 MANIFEST_FILENAME = "connector.json"
-AUTH_TYPES = ("none", "bearer", "custom-header")  # oauth2 预留：本期内核不支持即拒
-HTTP_TRANSPORTS = ("streamable-http", "sse")
 _SECRET_PATTERNS = (
     re.compile(r"sk-[A-Za-z0-9-]{16,}"),
     re.compile(r"(?:api[_-]?key|secret|token|password)\s*[=:]\s*['\"]?[A-Za-z0-9/_+-]{16,}", re.I),
@@ -81,20 +84,8 @@ class ConnectorSpec:
 
     def __post_init__(self) -> None:
         if not self.transport:
-            object.__setattr__(self, "transport", _effective_transport(
+            object.__setattr__(self, "transport", effective_transport(
                 self.mcp_type, self.url))
-
-
-def _is_sse_url(url: str) -> bool:
-    """官方 MCPClient._is_sse 的 URL 路径启发式（仅看 path，query 不影响）。"""
-    path = urlsplit(url).path
-    return path.endswith("/sse") or path.endswith("/messages/")
-
-
-def _effective_transport(mcp_type: str, url: str | None) -> str:
-    if mcp_type == "stdio":
-        return "stdio"
-    return "sse" if _is_sse_url(url or "") else "streamable-http"
 
 
 def _parse_transport(
@@ -107,7 +98,7 @@ def _parse_transport(
                 CONNECTOR_MANIFEST_INVALID,
                 f"{capability_id} stdio transport 非法：{raw_transport!r}")
         return "stdio"
-    official = _effective_transport("http", url)
+    official = effective_transport("http", url)
     transport = raw_transport if raw_transport is not None else official
     if transport not in HTTP_TRANSPORTS:
         raise ConnectorError(
@@ -118,12 +109,6 @@ def _parse_transport(
             f"{capability_id} transport 与 URL 路径判定不一致"
             "（官方按 URL 以 /sse 或 /messages/ 结尾判定 SSE）")
     return str(transport)
-
-
-def _derive_auth_type(headers_key_refs: dict[str, str]) -> str:
-    if any(name.lower() == "authorization" for name in headers_key_refs):
-        return "bearer"
-    return "custom-header" if headers_key_refs else "none"
 
 
 def _contains_credential(text: str) -> str | None:
@@ -237,7 +222,7 @@ def _parse_manifest(capability_id: str, raw: object) -> ConnectorSpec:
     headers_refs = _key_ref_map(capability_id, raw, "headers_key_refs")
     raw_auth = raw.get("auth_type")
     if raw_auth is None:
-        auth_type = _derive_auth_type(headers_refs)
+        auth_type = derive_auth_type_from_key_refs(headers_refs)
     elif raw_auth in AUTH_TYPES:
         auth_type = str(raw_auth)
     else:

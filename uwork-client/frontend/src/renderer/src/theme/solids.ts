@@ -65,25 +65,25 @@ const DARK_SURFACES: typeof LIGHT_SURFACES = {
   borderSubtle: "#2D333B",
 };
 
-/** 六主题实色（默认两套为瓷白/石墨底＋石墨蓝主色；壁纸主题表面共用对应明度中性板＋自有动作/选中族）。 */
+/** 六主题实色（默认两套为瓷白/冷石墨底＋浅色湖青／深色雾青主色；壁纸主题表面共用对应明度中性板＋自有动作/选中族）。 */
 export const THEME_SOLIDS: Record<ThemeId, SolidValues> = {
   light: {
     ...LIGHT_SURFACES,
-    actionPrimary: "#2F4E6F",
-    actionPrimaryText: "#2B4A6B",
-    actionPrimaryHover: "#27435F",
-    selectedFg: "#234160",
-    selectedBg: "rgba(47, 78, 111, 0.09)",
+    actionPrimary: "#0F766E",
+    actionPrimaryText: "#0E6F67",
+    actionPrimaryHover: "#115E59",
+    selectedFg: "#115E59",
+    selectedBg: "rgba(15, 118, 110, 0.09)",
     onPrimary: "#FFFFFF",
   },
   dark: {
     ...DARK_SURFACES,
-    actionPrimary: "#456A92",
-    actionPrimaryText: "#A9C2DD",
-    actionPrimaryHover: "#5078A3",
-    selectedFg: "#C9DAEC",
-    selectedBg: "rgba(132, 163, 197, 0.16)",
-    onPrimary: "#FFFFFF",
+    actionPrimary: "#63B3A8",
+    actionPrimaryText: "#9DD6CF",
+    actionPrimaryHover: "#7CC5BA",
+    selectedFg: "#C3E7E1",
+    selectedBg: "rgba(99, 179, 168, 0.17)",
+    onPrimary: "#020806",
   },
   "forest-mist": {
     ...LIGHT_SURFACES,

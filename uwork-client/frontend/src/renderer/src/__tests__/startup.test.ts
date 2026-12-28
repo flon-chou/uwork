@@ -70,6 +70,17 @@ describe("客户端启动层", () => {
     expect(indexHtml).toContain("--startup-bg: #171B26");
   });
 
+  it("启动层默认亮暗主色与主题令牌同色", () => {
+    for (const brightness of ["light", "dark"] as const) {
+      const block = themeTokens.match(
+        new RegExp(`\\[data-uw-brightness="${brightness}"\\]\\s*\\{([\\s\\S]*?)\\}`),
+      )?.[1];
+      const accent = block?.match(/--uw-action-primary:\s*(#[0-9a-f]+)/i)?.[1];
+      expect(accent).toBeDefined();
+      expect(indexHtml).toContain(`--startup-accent: ${accent?.toUpperCase()}`);
+    }
+  });
+
   it("快速初始化时等待最短展示时间，再淡出并移除，避免闪烁", () => {
     const screen = mountStartup();
 

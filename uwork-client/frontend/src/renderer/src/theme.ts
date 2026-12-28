@@ -160,6 +160,11 @@ export function themeForAppearance(resolved: ResolvedAppearance) {
         headerBg: "var(--uw-bg-subtle)",
         rowHoverBg: "var(--uw-hover-bg)",
       },
+      Tree: {
+        nodeSelectedBg: "var(--uw-selected-bg)",
+        nodeSelectedColor: "var(--uw-selected-fg)",
+        nodeHoverBg: "var(--uw-hover-bg)",
+      },
       Tabs: { inkBarColor: "var(--uw-action-primary)" },
     },
   };

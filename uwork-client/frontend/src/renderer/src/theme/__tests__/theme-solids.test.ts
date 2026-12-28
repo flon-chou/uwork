@@ -81,10 +81,23 @@ describe("主题实色单源（US-CLI-70）", () => {
       }
       expect(contrastRatio(solids.textTertiary, solids.bgContainer), `${meta.id} 三级`).toBeGreaterThanOrEqual(3);
       expect(contrastRatio(solids.actionPrimaryText, solids.bgContainer), `${meta.id} 链接`).toBeGreaterThanOrEqual(4.5);
+      const sidebarGround = effectiveCssVar(meta.id, "--uw-bg-sidebar");
+      expect(
+        contrastRatio(solids.actionPrimaryText, sidebarGround),
+        `${meta.id} 侧栏链接`,
+      ).toBeGreaterThanOrEqual(4.5);
       expect(
         contrastRatio(solidTextOnPrimary(solids.actionPrimary), solids.actionPrimary),
         `${meta.id} 主色钮`,
       ).toBeGreaterThanOrEqual(4.5);
+      expect(
+        solidTextOnPrimary(solids.actionPrimary).toUpperCase(),
+        `${meta.id} 主色钮文字源一致`,
+      ).toBe(solids.onPrimary.toUpperCase());
+      expect(
+        effectiveCssVar(meta.id, "--uw-selected-solid-fg").toUpperCase(),
+        `${meta.id} 选中实底文字源一致`,
+      ).toBe(solids.onPrimary.toUpperCase());
       const selectedGround = compositeOver(solids.selectedBg, solids.bgContainer);
       expect(contrastRatio(solids.selectedFg, selectedGround), `${meta.id} 选中`).toBeGreaterThanOrEqual(4.5);
       const tooltipText = effectiveCssVar(meta.id, "--uw-text-on-tooltip");
@@ -114,10 +127,20 @@ describe("主题实色单源（US-CLI-70）", () => {
       expect(config.components.Card?.borderRadiusLG).toBe(10);
       expect(config.components.Select?.optionSelectedBg).toBe("var(--uw-selected-bg)");
       expect(config.components.Select?.optionSelectedColor).toBe("var(--uw-selected-fg)");
+      expect(config.components.Tree?.nodeSelectedBg).toBe("var(--uw-selected-bg)");
+      expect(config.components.Tree?.nodeSelectedColor).toBe("var(--uw-selected-fg)");
       expect(config.components.Input?.hoverBorderColor).toBe("var(--uw-border-strong)");
       expect(config.components.Button?.fontWeight).toBe(500);
     });
   }
+
+  it("注册表主题色与 THEME_SOLIDS 主色一致", () => {
+    for (const meta of THEMES) {
+      expect(meta.accent.toUpperCase(), meta.id).toBe(
+        THEME_SOLIDS[meta.id].actionPrimary.toUpperCase(),
+      );
+    }
+  });
 
   it("Tooltip 前景走 --uw-text-on-tooltip（组件默认 colorTextLightSolid 在暗轴会白字白底）", () => {
     expect(recipesCss).toMatch(

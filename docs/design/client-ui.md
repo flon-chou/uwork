@@ -1,11 +1,11 @@
 # 客户端统一 UI&UX 设计（client-ui）
 
-> 文档角色：uwork-client 渲染层视觉与交互的唯一真源｜状态：v1.8 系统化整改（2026-11-27）；聊天窗口重设计（2026-11-29 登记）：已实施并验收（2026-12-01，分支 feat/chat-window-redesign-2026-11）；外观主题库（2026-12 登记）：中性默认外观＋四款内置壁纸主题，已实施（分支 feat/client-appearance-theme-2026-12）；记忆与向量模型能力补齐（2026-12-23 登记）；知识库体验重构（2026-12-24 登记：技术概念零暴露，取代建库向量模型只读展示口径）｜上游：[architecture.md](architecture.md) §13.5、[software-design/](software-design/README.md) §11.1｜平行文档：[console-ui.md](console-ui.md)（不共用本表 token）。
+> 文档角色：uwork-client 渲染层视觉与交互的唯一真源｜状态：v1.8 系统化整改（2026-11-27）；聊天窗口重设计（2026-11-29 登记）：已实施并验收（2026-12-01，分支 feat/chat-window-redesign-2026-11）；外观主题库（2026-12 登记；2026-12-28 默认主色改版）：浅色湖青／深色雾青默认外观＋四款内置壁纸主题，已实施（分支 feat/client-appearance-theme-2026-12）；记忆与向量模型能力补齐（2026-12-23 登记）；知识库体验重构（2026-12-24 登记：技术概念零暴露，取代建库向量模型只读展示口径）｜上游：[architecture.md](architecture.md) §13.5、[software-design/](software-design/README.md) §11.1｜平行文档：[console-ui.md](console-ui.md)（不共用本表 token）。
 > 术语口径：[glossary.md](../specs/glossary.md) A.2.8「外观／主题库」。需求判据回指 [client/](../specs/client/README.md) 三端故事 Given/When/Then。
 
 ## 1. 艺术方向与原则
 
-- **中性默认＋内置壁纸主题（2026-12 外观主题库终裁）**：默认外观只有浅色、深色两套纯中性灰（无暖纸、无墨绿、无青绿主色），强调中性、克制、可读；另有四款独立壁纸主题（林间晨雾、海边落日、山野清风、暗夜星河），各有固定主题色、固定明度与一张内置壁纸，不再派生浅色/深色版本。不做「政务文书」主题化包装，不设朱砂印章品牌职责。认证页使用品牌标识「U 形主体＋菱形核心」（`BrandMark`，2026-12-02 由朱砂印章替换），不承担外壳品牌识别；颜色走 `--uw-brand-mark`／`--uw-brand-core`，深色底 U 形反白、菱形恒电光青。
+- **中性底色＋湖青主色＋内置壁纸主题（2026-12 外观主题库终裁；2026-12-28 默认主题主色改版）**：默认外观浅色、深色两套表面保持纯中性灰（无暖纸），主色取湖青（浅 `#0F766E`）／雾青（深 `#63B3A8`），强调克制、可读；另有四款独立壁纸主题（林间晨雾、海边落日、山野清风、暗夜星河），各有固定主题色、固定明度与一张内置壁纸，不再派生浅色/深色版本。不做「政务文书」主题化包装，不设朱砂印章品牌职责。认证页使用品牌标识「U 形主体＋菱形核心」（`BrandMark`，2026-12-02 由朱砂印章替换），不承担外壳品牌识别；颜色走 `--uw-brand-mark`／`--uw-brand-core`，深色底 U 形反白、菱形恒电光青。
 - 去 Web 管理端化：桌面高密度（正文 14、元信息 ≥12、字距 -0.005em）；无面包屑；每页一个主任务、一个视觉入口。
 - 实色表面＋描边/分割线承担分区与深度（2026-12-05 裁定：内容区多层结构统一不挂阴影，子组件一律无投影；投影仅保留浮层菜单/弹层与焦点环）；全仓禁 backdrop-filter/vibrancy（唯一例外：认证页品牌面装饰极光的 blur 滤镜）。
 - 渐变配额制：同屏 hero 渐变 ≤1、渐变文字 ≤1 且不同屏；导航/侧栏/气泡/表格零渐变。
@@ -44,8 +44,8 @@
 
 - 解析链（2026-12 主题库终裁）：`appearance.selection`（七值域，`shared/appearance.ts` 单源）→ `ResolvedAppearance { selection, themeId, brightness, wallpaper }` → antd token（`themeForAppearance`，种子取 `theme/solids.ts` 的 `THEME_SOLIDS[themeId]`）＋CSS 轴（`data-uw-brightness`/`data-uw-theme`）。`system` 只是默认明度的跟随逻辑（解析为默认浅/深，跟随 OS），不是主题包、不进主题注册表；四款壁纸主题固定明度、忽略 OS 明暗。
 - 四层：L0 实色种子 → L1 antd 算法派生 → L2 语义 token `--uw-*`（唯一声明处 `theme/tokens.css`）→ L3 组件只引用 L2/L1。组件零色值字面量、零 isDark 分支。
-- 主题注册表（`theme/registry.ts`）：六个真实主题＝默认两套 light（浅色，主题色石墨蓝 `#2F4E6F`）、dark（深色，主题色石墨蓝 `#456A92`），均无壁纸；壁纸四款 forest-mist（林间晨雾，亮，`#4F6F5C`）、sea-sunset（海边落日，亮，`#9A6248`）、mountain-breeze（山野清风，亮，`#4F6F8C`）、night-galaxy（暗夜星河，暗，`#7E8CB8`）。壁纸为内置资产（`theme/assets/*.png`，1792×1024，原样打包），禁远程 URL、禁动态主题下载、禁用户 CSS、禁第二套 Provider。
-- 中性色板（默认两套，2026-12 瓷白/冷石墨改版）：亮轴文字 #1A1F26／#545D69／#5E6773，表面 sidebar `#E3E7EB`→sunken `#E9EDF0`→canvas `#F0F3F6`→container `#F8F9FA`→elevated `#FFFFFF`，描边 `#D7DDE4`/`#E4E9EE`，主色 `#2F4E6F`（链接/图标文字 `#2B4A6B`）；暗轴文字 #ECEFF3／#B4BCC7／#99A2AE，表面 sunken `#08090B`→layout `#0E1012`→sidebar `#141619`→canvas `#1A1D21`→container `#22262B`→elevated `#2B3036`，描边 `#383F48`/`#2D333B`，主色 `#456A92`（链接/图标文字 `#A9C2DD`）。默认主题不使用青色。开关关态轨道取 `--uw-border-strong`（hover 取 `--uw-text-tertiary`），主按钮/开关开启取主色；模型图标底透明、随主题适配，占位图标前景取 `--uw-icon-plate-fg`（亮轴主色／暗轴主文字色，2026-12-28）。
+- 主题注册表（`theme/registry.ts`）：六个真实主题＝默认两套 light（浅色，主题色湖青 `#0F766E`）、dark（深色，主题色雾青 `#63B3A8`），均无壁纸；壁纸四款 forest-mist（林间晨雾，亮，`#4F6F5C`）、sea-sunset（海边落日，亮，`#9A6248`）、mountain-breeze（山野清风，亮，`#4F6F8C`）、night-galaxy（暗夜星河，暗，`#7E8CB8`）。壁纸为内置资产（`theme/assets/*.png`，1792×1024，原样打包），禁远程 URL、禁动态主题下载、禁用户 CSS、禁第二套 Provider。
+- 中性色板（默认两套，2026-12 瓷白/冷石墨改版；2026-12-28 主色改版）：亮轴文字 #1A1F26／#545D69／#5E6773，表面 sidebar `#E3E7EB`→sunken `#E9EDF0`→canvas `#F0F3F6`→container `#F8F9FA`→elevated `#FFFFFF`，描边 `#D7DDE4`/`#E4E9EE`，主色 `#0F766E`（链接/图标文字 `#0E6F67`）；暗轴文字 #ECEFF3／#B4BCC7／#99A2AE，表面 sunken `#08090B`→layout `#0E1012`→sidebar `#141619`→canvas `#1A1D21`→container `#22262B`→elevated `#2B3036`，描边 `#383F48`/`#2D333B`，主色 `#63B3A8`（链接/图标文字 `#9DD6CF`，主色钮文字 `#020806`）。品牌标识的菱形电光青不参与界面主色。开关关态轨道取 `--uw-border-strong`（hover 取 `--uw-text-tertiary`），主按钮/开关开启取主色；模型图标底透明、随主题适配，占位图标前景取 `--uw-icon-plate-fg`（亮轴主色／暗轴主色文字色，2026-12-28）。
 - 壁纸主题覆盖面（终裁）：只覆盖动作色、选中色、焦点环与壁纸遮罩（`theme/tokens.css` 内 `[data-uw-theme="…"]` 覆盖块），表面仍用对应固定明度的中性色板；`--uw-theme-wallpaper` 只允许作用于新任务空态整页内容区（`.uw-chat-empty-page`，含输入卡背后；2026-12-01 五轮反馈翻案原「空态卡区」口径）与外观页大预览，遮罩 token 按主题固定明度设置。
 - antd 桥接：algorithm 按有效明度；实色种子不喂 `var()`（`THEME_SOLIDS` 与 tokens.css 逐键相等，测试守护）；alias 钉语义 token，Button 只钉字重 500。`colorError/colorSuccess/colorWarning/colorInfo` 取状态文字实色。
 - X 桥接（2026-11-29 聊天窗口重设计登记）：应用根唯一 XProvider，`themeForAppearance` 承接主题 token 并传入 X 的 zhCN locale；不再嵌套第二套 ConfigProvider/XProvider，主题与 locale 不被重置。根元素同步 `data-uw-brightness`/`data-uw-theme`/`color-scheme`/`--uw-theme-wallpaper`（切回默认主题移除壁纸变量），主题切换零布局位移。
@@ -58,7 +58,7 @@
 
 ## 4. 交互态与界面状态纪律
 
-- 选中双通道：侧栏与列表行＝`--uw-selected-bg`＋`--uw-selected-fg`＋字重 500；不用指示条。
+- 选中双通道：侧栏、列表行与文件树＝`--uw-selected-bg`＋`--uw-selected-fg`＋字重 500；不用指示条。
 - hover ≠ selected：面级用 `--uw-hover-brand`，控件级用 `--uw-hover-bg`，侧栏行用 `--uw-nav-item-bg`。
 - 焦点环统一 `:focus-visible` → `--uw-action-ring`；禁裸 `:focus`。输入卡未聚焦＝常驻 1px 实线灰边（`--uw-composer-border`，随明度取 `--uw-border-default`），聚焦＝描边转主色＋3px `--uw-action-ring` 柔光，不用外扩 outline。
 - 按钮三档同层级同高（页面 36／卡片 32／行内 24）；点击目标 ≥24×24。主题显式映射 `controlHeightLG/controlHeightSM`。

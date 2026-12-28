@@ -1211,10 +1211,18 @@ html[data-uw-font-size="large"] .uw-app-dock {
   text-align: left;
   cursor: pointer;
 }
-.uw-attachment-tree-row:hover,
-.uw-attachment-tree-row.is-active {
-  background: var(--uw-bg-subtle);
+.uw-attachment-tree-row:hover {
+  background: var(--uw-hover-bg);
   color: var(--uw-text-primary);
+}
+.uw-attachment-tree-row.is-active,
+.uw-attachment-tree-row.is-active:hover {
+  background: var(--uw-selected-bg);
+  color: var(--uw-selected-fg);
+  font-weight: var(--uw-selected-weight);
+}
+.uw-attachment-tree .ant-tree .ant-tree-node-content-wrapper.ant-tree-node-selected {
+  font-weight: var(--uw-selected-weight);
 }
 .uw-attachment-tree-icon {
   flex: none;
@@ -2141,7 +2149,7 @@ button.uw-step-row:hover {
 .uw-monitor-retry {
   border: none;
   background: transparent;
-  color: var(--uw-brand-mark);
+  color: var(--uw-action-primary-text);
   cursor: pointer;
   font: inherit;
 }

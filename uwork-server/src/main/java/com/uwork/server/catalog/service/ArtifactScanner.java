@@ -34,6 +34,10 @@ public class ArtifactScanner {
     private static final int MAX_PATH_DEPTH = 32;
     /** credential_keys[].prefix 长度上限（SEC3 M2；与云生成面/内核解析面同锚，§3.17 D9）。 */
     private static final int MAX_PREFIX_LENGTH = 32;
+    /** 入口清单 name 声明上限（V38；与内核解析面同锚）。 */
+    private static final int MAX_NAME_LENGTH = 128;
+    /** SKILL.md 仅取前 64KB 解析 frontmatter（声明名/派生摘要；不拒绝大文件）。 */
+    private static final int SKILL_MD_PREFIX_BYTES = 64 * 1024;
 
     /** 类型入口文件（§3.3.1）：kind → 必含的根入口文件名。 */
     private static final Map<String, String> ENTRY_FILES =
@@ -50,15 +54,26 @@ public class ArtifactScanner {
     /**
      * 扫描结论。requiresCredential＝连接器包内 connector.json 的 env_key_refs/headers_key_refs
      * 任一非空（「需授权」标签唯一后端支撑；插件/技能恒 false）。
+     * declaredName/derivedSummary（V38）：入口清单声明名与派生摘要，缺失为 null（不覆盖既有值）。
      */
     public record ScanResult(
-            String capabilityJson, long entryCount, long uncompressedBytes, boolean requiresCredential) {}
+            String capabilityJson, long entryCount, long uncompressedBytes, boolean requiresCredential,
+            String declaredName, String derivedSummary) {
+
+        /** 既有构造（V38 前的测试与调用点沿用）：无声明名与派生摘要。 */
+        public ScanResult(
+                String capabilityJson, long entryCount, long uncompressedBytes,
+                boolean requiresCredential) {
+            this(capabilityJson, entryCount, uncompressedBytes, requiresCredential, null, null);
+        }
+    }
 
     /** 扫描并返回规范化清单（附扫描结论 uwork_scan 节；违规即抛对应错误码）。 */
     public ScanResult scan(byte[] archive, String expectedKind) {
         String capabilityJson = null;
         String pluginJson = null;
         String connectorJson = null;
+        String skillMdPrefix = null;
         long totalBytes = 0;
         int entries = 0;
         Map<String, Long> externalAttributes = externalAttributesByEntry(archive);
@@ -88,6 +103,8 @@ public class ArtifactScanner {
                 byte[] chunk = new byte[8192];
                 java.io.ByteArrayOutputStream bounded =
                         isBoundedEntry(name) ? new java.io.ByteArrayOutputStream() : null;
+                java.io.ByteArrayOutputStream skillPrefix =
+                        "SKILL.md".equals(name) ? new java.io.ByteArrayOutputStream() : null;
                 int read;
                 while ((read = zip.read(chunk)) > 0) {
                     totalBytes += read;
@@ -101,6 +118,10 @@ public class ArtifactScanner {
                         }
                         bounded.write(chunk, 0, read);
                     }
+                    if (skillPrefix != null && skillPrefix.size() < SKILL_MD_PREFIX_BYTES) {
+                        skillPrefix.write(chunk, 0,
+                                Math.min(read, SKILL_MD_PREFIX_BYTES - skillPrefix.size()));
+                    }
                 }
                 if (bounded != null) {
                     String content = bounded.toString(StandardCharsets.UTF_8);
@@ -111,6 +132,9 @@ public class ArtifactScanner {
                     } else if (name.equals("connector.json")) {
                         connectorJson = content;
                     }
+                }
+                if (skillPrefix != null) {
+                    skillMdPrefix = skillPrefix.toString(StandardCharsets.UTF_8);
                 }
             }
         } catch (IOException e) {
@@ -124,17 +148,30 @@ public class ArtifactScanner {
         }
         JsonNode parsed = parseCapabilityJson(capabilityJson, expectedKind);
         String entryFile = ENTRY_FILES.get(expectedKind);
+        String declaredName = null;
+        String derivedSummary = null;
         if ("plugin".equals(expectedKind)) {
             if (pluginJson == null) {
                 throw invalid("制品缺少类型入口文件：plugin.json");
             }
-            parsePluginComponents(pluginJson);
+            declaredName = parsePluginComponents(pluginJson);
+            derivedSummary = capabilitySummary(parsed);
         }
         if (!externalAttributes.containsKey(entryFile)) {
             throw invalid("制品缺少类型入口文件：" + entryFile);
         }
         if ("connector".equals(expectedKind) && connectorJson != null) {
             validateConnectorCredentialPrefixes(connectorJson);
+            declaredName = connectorDeclaredName(connectorJson);
+            derivedSummary = capabilitySummary(parsed);
+        }
+        if ("skill".equals(expectedKind)) {
+            SkillDraftService.Frontmatter fm = SkillDraftService.parseFrontmatter(skillMdPrefix);
+            declaredName = fm.name();
+            if (declaredName != null && declaredName.length() > MAX_NAME_LENGTH) {
+                throw invalid("SKILL.md frontmatter name 长度须为 1–128");
+            }
+            derivedSummary = fm.description();
         }
         Map<String, Object> enriched = new LinkedHashMap<>();
         parsed.propertyNames().forEach(key -> enriched.put(key, wrap(parsed.path(key))));
@@ -147,7 +184,45 @@ public class ArtifactScanner {
         scan.put("note", "结构校验通过（非内容级恶意代码扫描；安装器侧执行归阶段 5）");
         enriched.put("uwork_scan", scan);
         boolean requiresCredential = "connector".equals(expectedKind) && hasCredentialRefs(connectorJson);
-        return new ScanResult(toJson(enriched), entries, totalBytes, requiresCredential);
+        return new ScanResult(
+                toJson(enriched), entries, totalBytes, requiresCredential, declaredName, derivedSummary);
+    }
+
+    /** capability.json 作者声明 summary（派生摘要源；缺失或空白为 null）。 */
+    private static String capabilitySummary(JsonNode capabilityJson) {
+        JsonNode node = capabilityJson.path("summary");
+        if (node.isMissingNode() || node.isNull() || !node.isTextual()) {
+            return null;
+        }
+        String summary = node.asString().trim();
+        return summary.isEmpty() ? null : summary;
+    }
+
+    /** connector.json 可选 name 声明（存在须字符串/非空/≤128，否则 CAPABILITY_MANIFEST_INVALID）；非法 JSON 不在此面拒绝。 */
+    private String connectorDeclaredName(String connectorJson) {
+        JsonNode root;
+        try {
+            root = mapper.readTree(connectorJson);
+        } catch (Exception e) {
+            return null;
+        }
+        return optionalName(root, "connector.json");
+    }
+
+    /** 入口 json 可选 name（null/缺失＝回退 display_name；存在须非空字符串且 ≤128）。 */
+    private static String optionalName(JsonNode root, String file) {
+        JsonNode node = root.path("name");
+        if (node.isMissingNode() || node.isNull()) {
+            return null;
+        }
+        if (!node.isTextual()) {
+            throw invalid(file + " name 须为字符串");
+        }
+        String name = node.asString().trim();
+        if (name.isEmpty() || name.length() > MAX_NAME_LENGTH) {
+            throw invalid(file + " name 须非空且 ≤128 字符");
+        }
+        return name;
     }
 
     /**
@@ -300,8 +375,8 @@ public class ArtifactScanner {
         return root;
     }
 
-    /** 插件组件清单 plugin.json 校验（skills[]/connectors[]，元素含 capability_id/version/path/compat_range）。 */
-    private void parsePluginComponents(String pluginJson) {
+    /** 插件组件清单 plugin.json 校验（skills[]/connectors[]，元素含 capability_id/version/path/compat_range）＋可选 name 声明。 */
+    private String parsePluginComponents(String pluginJson) {
         JsonNode root;
         try {
             root = mapper.readTree(pluginJson);
@@ -327,6 +402,7 @@ public class ArtifactScanner {
                 }
             });
         }
+        return optionalName(root, "plugin.json");
     }
 
     private static ApiException invalid(String reason) {

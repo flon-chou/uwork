@@ -214,6 +214,44 @@ class ArtifactScannerTest {
                 .hasMessageContaining("skills");
     }
 
+    /** 入口清单 name 声明（2026-12-28）：技能取 frontmatter name。 */
+    @Test
+    void skillDeclaresNameFromFrontmatter() throws Exception {
+        byte[] zip = zipOf(java.util.Map.of(
+                "capability.json", capabilityJson("skill", "1.0.0"),
+                "SKILL.md", "---\nname: skill-creator\ndescription: d\n---\n# x"));
+        var result = scanner.scan(zip, "skill");
+        assertThat(result.declaredName()).isEqualTo("skill-creator");
+        assertThat(result.derivedSummary()).isEqualTo("d");
+    }
+
+    @Test
+    void connectorDeclaresName() throws Exception {
+        byte[] zip = zipOf(java.util.Map.of(
+                "capability.json", capabilityJson("connector", "1.0.0"),
+                "connector.json", "{\"mcp_type\":\"stdio\",\"command\":\"npx\",\"name\":\"fetch\"}"));
+        assertThat(scanner.scan(zip, "connector").declaredName()).isEqualTo("fetch");
+    }
+
+    @Test
+    void pluginMalformedNameRejected() throws Exception {
+        byte[] zip = zipOf(java.util.Map.of(
+                "capability.json", capabilityJson("plugin", "1.0.0"),
+                "plugin.json", "{\"skills\":[],\"connectors\":[],\"name\":123}"));
+        assertThatThrownBy(() -> scanner.scan(zip, "plugin"))
+                .isInstanceOf(ApiException.class)
+                .extracting(e -> ((ApiException) e).code())
+                .isEqualTo(ApiError.CAPABILITY_MANIFEST_INVALID);
+    }
+
+    @Test
+    void missingNameFallsBackNull() throws Exception {
+        byte[] zip = zipOf(java.util.Map.of(
+                "capability.json", capabilityJson("connector", "1.0.0"),
+                "connector.json", "{\"mcp_type\":\"stdio\",\"command\":\"npx\"}"));
+        assertThat(scanner.scan(zip, "connector").declaredName()).isNull();
+    }
+
     /** 受限子进程内存稳定（T11：资源边界测试在受限子进程内执行，不能让整机 OOM）：
      * -Xmx64m 子进程扫描解压 300MB 的炸弹 → 以错误退出（拒绝）而非 OOM。 */
     @Test

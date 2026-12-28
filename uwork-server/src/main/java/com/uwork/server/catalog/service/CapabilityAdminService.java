@@ -206,6 +206,11 @@ public class CapabilityAdminService {
                                 null,
                                 java.sql.Timestamp.from(clock.now()));
                 capabilities.insertVersion(created);
+                // 制品派生镜像回写（V38）：name 与派生 summary 随制品写入刷新，不触碰运营展示/覆盖字段
+                if (scan.declaredName() != null || scan.derivedSummary() != null) {
+                    capabilities.updateCapabilityDerived(
+                            capabilityId, scan.declaredName(), scan.derivedSummary());
+                }
                 // 「需授权」标记随最近一次上传扫描更新（仅连接器；key_ref 清单任一非空）
                 if ("connector".equals(capability.kind())) {
                     capabilities.updateRequiresCredential(capabilityId, scan.requiresCredential());

@@ -13,7 +13,7 @@ import org.springframework.stereotype.Repository;
 @Repository
 public class CapabilityRepository {
 
-    /** 显式列映射（禁止 SELECT *）：与 V15 后 business_capability 列序一致（icon_key 尾列）。 */
+    /** 显式列映射（禁止 SELECT *）：与 V38 后 business_capability 列序一致（name/summary_override 尾列）。 */
     private static final org.springframework.jdbc.core.RowMapper<CapabilityDO> CAPABILITY_MAPPER =
             (rs, i) -> new CapabilityDO(
                     rs.getString("capability_id"),
@@ -29,12 +29,14 @@ public class CapabilityRepository {
                     rs.getString("upstream_version"),
                     rs.getTimestamp("last_synced_at"),
                     rs.getTimestamp("created_at"),
-                    rs.getString("icon_key"));
+                    rs.getString("icon_key"),
+                    rs.getString("name"),
+                    rs.getString("summary_override"));
 
     private static final String CAPABILITY_COLUMNS =
             "capability_id, kind, publisher, display_name, summary, status, source_type,"
                     + " source_external_id, source_url, source_license, upstream_version,"
-                    + " last_synced_at, created_at, icon_key";
+                    + " last_synced_at, created_at, icon_key, name, summary_override";
 
     private final JdbcTemplate jdbc;
 
@@ -46,8 +48,8 @@ public class CapabilityRepository {
         jdbc.update(
                 "INSERT INTO business_capability (capability_id, kind, publisher, display_name,"
                         + " summary, status, source_type, source_external_id, source_url,"
-                        + " source_license, upstream_version, last_synced_at, icon_key)"
-                        + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                        + " source_license, upstream_version, last_synced_at, icon_key, name,"
+                        + " summary_override) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 row.capabilityId(),
                 row.kind(),
                 row.publisher(),
@@ -60,7 +62,9 @@ public class CapabilityRepository {
                 row.sourceLicense(),
                 row.upstreamVersion(),
                 row.lastSyncedAt(),
-                row.iconKey());
+                row.iconKey(),
+                row.name(),
+                row.summaryOverride());
     }
 
     /**
@@ -196,6 +200,24 @@ public class CapabilityRepository {
                 summary,
                 categoryCode,
                 capabilityId);
+    }
+
+    /**
+     * 制品派生镜像刷新（V38）：name 与派生 summary 随制品写入自动刷新；
+     * 空值保持原列（合并语义），不触碰运营维护的 display_name/summary_override/category/icon。
+     */
+    public int updateCapabilityDerived(String capabilityId, String name, String summary) {
+        return jdbc.update(
+                "UPDATE business_capability SET name = COALESCE(?, name),"
+                        + " summary = COALESCE(?, summary) WHERE capability_id = ?",
+                name, summary, capabilityId);
+    }
+
+    /** 运营描述覆盖（V38）：override 为 null＝清除覆盖恢复自动派生；空串由服务层归一为 null。 */
+    public int updateCapabilityOverride(String capabilityId, String override) {
+        return jdbc.update(
+                "UPDATE business_capability SET summary_override = ? WHERE capability_id = ?",
+                override, capabilityId);
     }
 
     /** 能力级图标键更新（V15；空值＝清除）。 */

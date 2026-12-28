@@ -164,8 +164,11 @@ public class CapabilityAdminController {
         view.put("capability_id", row.capabilityId());
         view.put("kind", row.kind());
         view.put("publisher", row.publisher());
+        // 声明名与运营展示/覆盖（V38）：名称只读展示 name；summary 回有效值 COALESCE(override, 派生)
+        view.put("name", row.name());
         view.put("display_name", row.displayName());
-        view.put("summary", row.summary());
+        view.put("summary", row.summaryOverride() != null ? row.summaryOverride() : row.summary());
+        view.put("summary_override", row.summaryOverride());
         view.put("status", row.status());
         // 能力级图标键（V15；展示解析优先本列，回退版本 capability_json.icon_key）
         view.put("icon_key", row.iconKey());

@@ -89,35 +89,14 @@ describe("我的能力 · 导入预览披露（F）", () => {
     expect(await screen.findByText("已导入并启用")).toBeInTheDocument();
   });
 
-  it("网络来源预览（git）与来源跳过披露", async () => {
-    const importPreviewSource = vi.fn(async () => ({
-      status: 200,
-      body: {
-        kind: "plugin",
-        display_name: "Git 插件",
-        entries: ["plugin.json"],
-        authorization: [],
-        dialect: "claude-code",
-        skipped: ["hooks"],
-        source_skipped: ["npm-plugin:npm"],
-        archive_path: "/data/cache/import-staging/cc/repo",
-      },
-    }));
-    vi.stubGlobal("uwork", {
-      capabilities: {
-        importPreview: vi.fn(),
-        importPreviewSource,
-        import: vi.fn(async () => ({ status: 200, body: {} })),
-      },
-    });
+  it("导入弹窗仅本地 zip/目录来源，无网络来源入口", () => {
+    stubPreview({ kind: "skill", display_name: "演示技能", entries: ["SKILL.md"], authorization: [] });
     renderModal();
-    await userEvent.type(screen.getByLabelText("Git 仓库地址"), "https://example.com/repo.git");
-    await userEvent.click(screen.getByRole("button", { name: "预览网络来源" }));
-    expect(await screen.findByText("Git 插件")).toBeInTheDocument();
-    expect(importPreviewSource).toHaveBeenCalledWith({
-      source_type: "git", url: "https://example.com/repo.git",
-    });
-    expect(screen.getByText("来源跳过（1）")).toBeInTheDocument();
-    expect(screen.getByText("npm-plugin:npm")).toBeInTheDocument();
+    expect(screen.queryByText("从网络来源导入")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("导入来源类型")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Git 仓库地址")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("压缩包地址")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/marketplace\.json/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "预览网络来源" })).not.toBeInTheDocument();
   });
 });

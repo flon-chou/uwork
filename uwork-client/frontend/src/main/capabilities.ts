@@ -18,7 +18,6 @@ import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { app, BrowserWindow, dialog, ipcMain } from "electron";
 import { activeAccountId, authedJsonDirect, currentBearerToken, kernelTicketJson } from "./auth";
-import { stageImportSourceRequest } from "./capability-import-sources";
 import { capabilityDownloadsDir, dataRoot, importStagingDir } from "./paths";
 import { reservePath, releasePath } from "./local-data";
 import { deliverBackgroundEvent } from "./notifications";
@@ -325,41 +324,6 @@ export function registerCapabilitiesIpc(): void {
       }
       // archive_path 随预览回传：确认导入时原样作为 custom 端点载荷
       return { status: 200, body: { ...preview.body, archive_path: staged } };
-    },
-  );
-
-  // 导入预览（网络来源 git/URL/marketplace.json；§3.20.5）：主进程来源解析与
-  // 搬运暂存入 cache/import-staging/（零插件清单解析零方言转换）→内核 import/preview
-  ipcMain.handle(
-    "capabilities:importPreviewSource",
-    async (_e, input: unknown): Promise<IpcResult> => {
-      if (activeAccountId() === null) return { status: 401, body: { detail: "未登录" } };
-      let staged: string;
-      let sourceSkipped: string[];
-      try {
-        const result = await stageImportSourceRequest(input, dataRoot());
-        staged = result.path;
-        sourceSkipped = result.skipped;
-      } catch (error) {
-        return {
-          status: 422,
-          body: { detail: error instanceof Error ? error.message : "导入来源获取失败，请重试" },
-        };
-      }
-      const preview = await kernelTicketJson(
-        "/v1/capabilities/import/preview", { archive_path: staged });
-      if (preview.status !== 200) {
-        releasePath(path.dirname(staged));
-        return preview;
-      }
-      return {
-        status: 200,
-        body: {
-          ...preview.body,
-          archive_path: staged,
-          ...(sourceSkipped.length > 0 ? { source_skipped: sourceSkipped } : {}),
-        },
-      };
     },
   );
 

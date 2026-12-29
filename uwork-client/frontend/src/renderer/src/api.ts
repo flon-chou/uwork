@@ -381,15 +381,6 @@ interface UworkBridge {
       Promise<AuthCallResult>;
     /** F：导入预览（主进程弹选择框＋传输暂存→内核解析单源；取消时 body.canceled=true）。 */
     importPreview: (mode: "zip" | "directory") => Promise<AuthCallResult>;
-    /** S3：网络来源导入预览（git/URL/marketplace.json；主进程仅来源解析与暂存）。 */
-    importPreviewSource: (input: {
-      source_type: "git" | "url" | "marketplace";
-      url?: string;
-      ref?: string;
-      subdir?: string;
-      manifest?: string;
-      plugin?: string;
-    }) => Promise<AuthCallResult>;
     /** F：导入落盘（origin=custom、confirmed=true、method=import；installed 不自动启用）。 */
     import: (input: {archive_path: string; kind: string; display_name?: string}) =>
       Promise<AuthCallResult>;

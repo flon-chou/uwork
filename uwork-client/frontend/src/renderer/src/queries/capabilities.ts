@@ -168,8 +168,6 @@ export interface CapabilityImportPreview {
   dialect: string | null;
   /** 不支持组件跳过清单（逐项披露）。 */
   skipped: string[];
-  /** 插件市场来源跳过清单（npm/command 等不支持类型；逐项披露）。 */
-  source_skipped: string[];
 }
 
 export interface CapabilityImportPreviewResult {
@@ -177,12 +175,6 @@ export interface CapabilityImportPreviewResult {
   /** 主进程已复制入 cache/import-staging/ 的暂存路径；确认导入时原样回传。 */
   archivePath: string;
 }
-
-/** 网络来源导入输入（§3.20.5：git/URL/marketplace.json）。 */
-export type CapabilityImportSourceInput =
-  | { source_type: "git"; url: string; ref?: string; subdir?: string }
-  | { source_type: "url"; url: string }
-  | { source_type: "marketplace"; manifest: string; plugin?: string };
 
 function failureText(result: AuthCallResult): string {
   const error = describeError(result);
@@ -221,9 +213,6 @@ function parsePreviewResult(body: Record<string, unknown>): CapabilityImportPrev
   const skipped = Array.isArray(body.skipped)
     ? body.skipped.filter((item): item is string => typeof item === "string")
     : [];
-  const sourceSkipped = Array.isArray(body.source_skipped)
-    ? body.source_skipped.filter((item): item is string => typeof item === "string")
-    : [];
   return {
     preview: {
       kind: kind as CapabilityImportPreview["kind"],
@@ -232,7 +221,6 @@ function parsePreviewResult(body: Record<string, unknown>): CapabilityImportPrev
       authorization,
       dialect,
       skipped,
-      source_skipped: sourceSkipped,
     },
     archivePath,
   };
@@ -245,15 +233,6 @@ export async function previewCapabilityImport(
   const result = await window.uwork.capabilities.importPreview(mode);
   if (result.status !== 200) throw new Error(failureText(result));
   if (result.body.canceled === true) return null;
-  return parsePreviewResult(result.body);
-}
-
-/** 网络来源导入预览（git/URL/marketplace.json；主进程仅来源解析与暂存）。 */
-export async function previewCapabilityImportSource(
-  input: CapabilityImportSourceInput,
-): Promise<CapabilityImportPreviewResult> {
-  const result = await window.uwork.capabilities.importPreviewSource(input);
-  if (result.status !== 200) throw new Error(failureText(result));
   return parsePreviewResult(result.body);
 }
 

@@ -6,8 +6,16 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+const mocks = vi.hoisted(() => ({
+  handlers: new Map<string, (...args: unknown[]) => unknown>(),
+  kernelTicketJson: vi.fn(async () => ({ status: 200, body: {} })),
+}));
+
 vi.mock("electron", () => ({
-  ipcMain: { handle: vi.fn() },
+  ipcMain: {
+    handle: (channel: string, handler: (...args: unknown[]) => unknown) =>
+      mocks.handlers.set(channel, handler),
+  },
   dialog: { showOpenDialog: vi.fn() },
   app: { getPath: vi.fn(() => "/tmp") },
   BrowserWindow: { fromWebContents: vi.fn() },
@@ -16,10 +24,22 @@ vi.mock("../auth", () => ({
   activeAccountId: () => "account-a",
   currentBearerToken: async () => "bearer-token",
   authedJsonDirect: vi.fn(),
-  kernelTicketJson: vi.fn(async () => ({ status: 200, body: {} })),
+  kernelTicketJson: mocks.kernelTicketJson,
+}));
+vi.mock("../notifications", () => ({
+  deliverBackgroundEvent: vi.fn(),
+}));
+vi.mock("../managed-bin", () => ({
+  refreshManagedBinForAccount: vi.fn(async () => undefined),
 }));
 
-import { stageIntoCache } from "../capabilities";
+import { registerCapabilitiesIpc, stageIntoCache } from "../capabilities";
+
+async function invokeHandler(channel: string, ...args: unknown[]): Promise<Record<string, unknown>> {
+  const handler = mocks.handlers.get(channel);
+  if (handler === undefined) throw new Error(`未注册 ${channel}`);
+  return await Promise.resolve(handler({}, ...args) as Record<string, unknown>);
+}
 
 describe("能力导入传输暂存（C1）", () => {
   let root = "";
@@ -80,5 +100,58 @@ describe("能力导入传输暂存（C1）", () => {
   it("包含数据根的源目录拒（复制会把自己写进自己）", () => {
     // 数据根位于所选目录内部时，递归复制会把 cache/import-staging 自身再拷入
     expect(() => stageIntoCache(path.dirname(root), "directory", root)).toThrow();
+  });
+});
+
+describe("能力导入 IPC（仅本地 zip/目录暂存）", () => {
+  let root = "";
+
+  beforeEach(() => {
+    root = mkdtempSync(path.join(tmpdir(), "uwork-import-ipc-"));
+    process.env.UWORK_DATA_ROOT = root;
+    mocks.handlers.clear();
+    mocks.kernelTicketJson.mockReset();
+    mocks.kernelTicketJson.mockResolvedValue({ status: 200, body: {} });
+    registerCapabilitiesIpc();
+  });
+
+  afterEach(() => {
+    delete process.env.UWORK_DATA_ROOT;
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  it("网络来源 IPC 已移除，仅残留本地导入与预览通道", () => {
+    expect(mocks.handlers.has("capabilities:importPreviewSource")).toBe(false);
+    expect(mocks.handlers.has("capabilities:importPreview")).toBe(true);
+    expect(mocks.handlers.has("capabilities:import")).toBe(true);
+  });
+
+  it("导入落盘：暂存内路径走 custom confirmed import，暂存外路径拒", async () => {
+    const stagedDir = path.join(root, "cache", "import-staging", "aa");
+    mkdirSync(stagedDir, { recursive: true });
+    const staged = path.join(stagedDir, "demo.zip");
+    writeFileSync(staged, "zip-bytes");
+
+    const outside = await invokeHandler("capabilities:import", {
+      archive_path: path.join(root, "evil.zip"), kind: "plugin",
+    });
+    expect(outside.status).toBe(422);
+    expect(mocks.kernelTicketJson).not.toHaveBeenCalled();
+
+    const imported = await invokeHandler("capabilities:import", {
+      archive_path: staged, kind: "plugin", display_name: "演示插件",
+    });
+    expect(imported.status).toBe(200);
+    expect(mocks.kernelTicketJson).toHaveBeenCalledWith(
+      "/v1/capabilities/custom",
+      {
+        kind: "plugin",
+        payload: { archive_path: staged, display_name: "演示插件" },
+        origin: "custom",
+        confirmed: true,
+        method: "import",
+      },
+      { "x-uwork-cloud-token": "bearer-token" },
+    );
   });
 });

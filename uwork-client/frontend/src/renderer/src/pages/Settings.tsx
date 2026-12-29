@@ -13,6 +13,7 @@ import { CapabilitiesPage } from "./settings/CapabilitiesPage";
 import { DataPage } from "./settings/DataPage";
 import { ExpertsPage } from "./settings/ExpertsPage";
 import { GeneralPage } from "./settings/GeneralPage";
+import { HooksPage } from "./settings/HooksPage";
 import ImportCapabilityModal from "./settings/ImportCapabilityModal";
 import { MemoryPage } from "./settings/MemoryPage";
 import { ModelsPage } from "./settings/ModelsPage";
@@ -76,6 +77,7 @@ export function Settings({ section = "general" }: SettingsProps) {
         {section === "models" && <ModelsPage />}
         {section === "memory" && <MemoryPage />}
         {section === "capabilities" && <CapabilitiesPage />}
+        {section === "hooks" && <HooksPage />}
         {section === "experts" && <ExpertsPage />}
         {section === "personal-preference" && <PersonalPreferencePage />}
         {section === "archive" && <ArchivePage />}

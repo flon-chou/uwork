@@ -14,6 +14,10 @@ from pathlib import Path
 from agentscope.app.workspace_manager import LocalWorkspaceManager
 
 from uwork_kernel.capability.org import OrgFetch, org_space_denied_reason
+from uwork_kernel.capability.plugin_manifest import (
+    PluginManifestError,
+    discover_components,
+)
 from uwork_kernel.capability.state import CapabilityStateStore
 from uwork_kernel.connector.directory import ConnectorError, load_specs
 from uwork_kernel.connector.runtime import ConnectorRuntime
@@ -78,12 +82,30 @@ class AssemblyInput:
         return found
 
     def installed_capability(self, capability_id: str) -> tuple[str, Path] | None:
-        """能力安装实体（启用面校验共用）；未安装返回 None。"""
+        """能力安装实体（启用面校验共用）；支持插件绑定组件身份键。"""
         for kind in ("skill", "plugin", "connector"):
             directory = self.installed_dirs(kind).get(capability_id)
             if directory is not None:
                 return kind, directory
-        return None
+        return self._binding_capability(capability_id)
+
+    def _binding_capability(self, capability_id: str) -> tuple[str, Path] | None:
+        """插件绑定组件身份键 plugin:<plugin_id>:<component_path>（DEC-3）。"""
+        if not capability_id.startswith("plugin:"):
+            return None
+        plugin_id, sep, component_path = capability_id[len("plugin:"):].partition(":")
+        if not sep or not plugin_id or not component_path:
+            return None
+        directory = self.installed_dirs("plugin").get(plugin_id)
+        if directory is None:
+            return None
+        try:
+            declared = {decl.path for decl in discover_components(directory)}
+        except (PluginManifestError, OSError):
+            return None
+        if component_path not in declared:
+            return None
+        return "binding", directory
 
     def connector_dirs(self) -> list[Path]:
         """连接器有效集逐能力目录（未停用；组织策略经引用目录单点解析，§3.2.2）。"""
@@ -218,8 +240,8 @@ async def apply_enable_disable(
     *,
     kind: str | None,
 ) -> dict[str, object]:
-    """写定后按需同步连接器；技能下一轮按自持目录有效集生效（§3.2.1）。"""
-    if runtime is not None and kind != "skill":
+    """写定后按需同步连接器；技能与插件绑定组件下一轮生效（§3.2.1/§3.20.7）。"""
+    if runtime is not None and kind not in ("skill", "binding"):
         await runtime.apply_connectors()
     return {
         "capability_id": capability_id,

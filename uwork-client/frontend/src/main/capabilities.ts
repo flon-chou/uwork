@@ -144,6 +144,12 @@ export function registerCapabilitiesIpc(): void {
     return kernelTicketJson("/v1/capabilities");
   });
 
+  // hooks 只读读面（§3.18/§3.20.8 G2）：投影内核 hooks_registry 单源，零命令/参数/正文
+  ipcMain.handle("capabilities:hooks", async (): Promise<IpcResult> => {
+    if (activeAccountId() === null) return { status: 401, body: { detail: "未登录" } };
+    return kernelTicketJson("/v1/capabilities/hooks");
+  });
+
   // 本机能力引用目录（§3.19）：只读安装/启用/策略/凭证可用性；不触发启停或 MCP 业务调用
   ipcMain.handle("capabilities:references", async (_e, input: unknown): Promise<IpcResult> => {
     if (activeAccountId() === null) return { status: 401, body: { detail: "未登录" } };

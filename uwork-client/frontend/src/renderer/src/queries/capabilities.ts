@@ -266,3 +266,82 @@ export async function importCapability(input: {
   const result = await window.uwork.capabilities.import(input);
   if (result.status !== 200) throw new Error(failureText(result));
 }
+
+/** hooks 读面事件计数（§3.20.8 G2；零命令/参数/正文）。 */
+export interface HookEventCount {
+  event: string;
+  count: number;
+}
+
+/** hooks 读面插件行（GET /v1/capabilities/hooks 单源投影）。 */
+export interface HooksPluginRow {
+  plugin_id: string;
+  plugin_name: string;
+  display_name: string;
+  plugin_enabled: boolean;
+  binding_enabled: boolean;
+  binding_id: string;
+  events: HookEventCount[];
+  skipped: string[];
+  error_code?: string;
+}
+
+export interface CapabilitiesHooksPayload {
+  hooks: HooksPluginRow[];
+  skipped: string[];
+}
+
+function parseHooksPayload(body: Record<string, unknown>): CapabilitiesHooksPayload {
+  const hooks = Array.isArray(body.hooks)
+    ? body.hooks.flatMap((item): HooksPluginRow[] => {
+      if (typeof item !== "object" || item === null || Array.isArray(item)) return [];
+      const raw = item as Record<string, unknown>;
+      if (typeof raw.plugin_id !== "string" || raw.plugin_id === "") return [];
+      const events = Array.isArray(raw.events)
+        ? raw.events.flatMap((entry): HookEventCount[] => {
+          if (typeof entry !== "object" || entry === null || Array.isArray(entry)) return [];
+          const event = entry as Record<string, unknown>;
+          if (typeof event.event !== "string" || event.event === ""
+            || typeof event.count !== "number" || !Number.isFinite(event.count)) return [];
+          return [{ event: event.event, count: event.count }];
+        })
+        : [];
+      const skipped = Array.isArray(raw.skipped)
+        ? raw.skipped.filter((value): value is string => typeof value === "string")
+        : [];
+      const pluginName = typeof raw.plugin_name === "string" && raw.plugin_name !== ""
+        ? raw.plugin_name : raw.plugin_id;
+      const displayName = typeof raw.display_name === "string" && raw.display_name !== ""
+        ? raw.display_name : pluginName;
+      return [{
+        plugin_id: raw.plugin_id,
+        plugin_name: pluginName,
+        display_name: displayName,
+        plugin_enabled: raw.plugin_enabled === true,
+        binding_enabled: raw.binding_enabled === true,
+        binding_id: typeof raw.binding_id === "string" && raw.binding_id !== ""
+          ? raw.binding_id : `plugin:${raw.plugin_id}:hooks.json`,
+        events,
+        skipped,
+        ...(typeof raw.error_code === "string" ? { error_code: raw.error_code } : {}),
+      }];
+    })
+    : [];
+  const skipped = Array.isArray(body.skipped)
+    ? body.skipped.filter((value): value is string => typeof value === "string")
+    : [];
+  return { hooks, skipped };
+}
+
+/** hooks 只读读面（§3.20.8 G2）：投影 hooks_registry 单源；启停走既有 capabilities.setEnabled。 */
+export function useCapabilitiesHooks() {
+  const accountId = useAuthStore((session) => session?.accountId ?? null);
+  return useQuery({
+    queryKey: accountKey(accountId, "capabilities-hooks"),
+    queryFn: async (): Promise<CapabilitiesHooksPayload> => {
+      const result = await window.uwork.capabilities.hooks();
+      if (result.status !== 200) throw new Error("Hooks 配置读取失败");
+      return parseHooksPayload(result.body);
+    },
+  });
+}

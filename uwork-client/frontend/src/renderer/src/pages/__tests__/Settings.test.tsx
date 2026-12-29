@@ -93,6 +93,7 @@ export function windowUwork(overrides: Record<string, unknown> = {}): Window["uw
     capabilities: {
       market: vi.fn(async () => ({ status: 200, body: { items: [] } })),
       installed: vi.fn(async () => ({ status: 200, body: { capabilities: [] } })),
+      hooks: vi.fn(async () => ({ status: 200, body: { hooks: [], skipped: [] } })),
       install: vi.fn(async () => ({ status: 200, body: {} })),
       uninstall: vi.fn(async () => ({ status: 200, body: {} })),
       setEnabled: vi.fn(async () => ({ status: 200, body: {} })),
@@ -339,6 +340,7 @@ describe("设置中心页面", () => {
 
   it.each([
     ["capabilities", "我的能力"],
+    ["hooks", "Hooks"],
     ["experts", "专家"],
     ["personal-preference", "个人偏好"],
     ["archive", "归档"],

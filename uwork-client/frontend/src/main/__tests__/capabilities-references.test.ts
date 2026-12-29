@@ -62,4 +62,12 @@ describe("capabilities:references 命令目录安全投影", () => {
     ]);
     expect(JSON.stringify(body)).not.toContain("不应下发正文");
   });
+
+  it("capabilities:hooks 转发内核 hooks 只读读面", async () => {
+    const handler = mocks.handlers.get("capabilities:hooks");
+    expect(handler).toBeDefined();
+    const result = await Promise.resolve(handler!({}) as Record<string, unknown>);
+    expect(mocks.kernelTicketJson).toHaveBeenCalledWith("/v1/capabilities/hooks");
+    expect((result as { status: number }).status).toBe(200);
+  });
 });

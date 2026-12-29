@@ -165,6 +165,7 @@ const uworkStub: Window["uwork"] = {
     market: () => ok({}),
     marketCategories: () => ok({ categories: [] }),
     installed: () => ok({}),
+    hooks: () => ok({ hooks: [], skipped: [] }),
     references: () => ok({ capabilities: [] }),
     detail: () => ok({}),
     versionContent: () => ok({}),

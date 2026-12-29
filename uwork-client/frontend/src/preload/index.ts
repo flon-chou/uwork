@@ -139,6 +139,8 @@ const api = {
   capabilities: {
     market: (kind: string) => ipcRenderer.invoke("capabilities:market", kind),
     installed: () => ipcRenderer.invoke("capabilities:installed"),
+    // hooks 只读读面（§3.20.8 G2：按插件×事件计数＋启停态＋skipped，零命令/参数/正文）
+    hooks: () => ipcRenderer.invoke("capabilities:hooks"),
     // 消费面分类字典（§3.17；仅 published 分类，code/label/sort_order）
     marketCategories: (kind: string) =>
       ipcRenderer.invoke("capabilities:marketCategories", kind),

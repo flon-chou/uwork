@@ -16,7 +16,7 @@ describe("导航清单", () => {
     expect(routeItems.some((item) => item.path === "/workspace")).toBe(false);
     for (const path of [
       "/settings", "/settings/appearance", "/settings/billing", "/settings/models", "/settings/capabilities",
-      "/settings/experts", "/settings/memory", "/settings/archive", "/settings/data", "/settings/about",
+      "/settings/hooks", "/settings/experts", "/settings/memory", "/settings/archive", "/settings/data", "/settings/about",
     ]) {
       expect(routeItems.some((item) => item.path === path)).toBe(true);
     }

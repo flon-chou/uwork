@@ -142,3 +142,24 @@ def test_load_corrupt_outer_raises() -> None:
 def test_top_level_extra_key_rejected() -> None:
     with pytest.raises(user_hooks.UserHooksError):
         user_hooks.save_user_hooks(ACCOUNT, {"hooks": {}, "extra": 1})
+
+
+def test_load_skips_invalid_handler_fields() -> None:
+    """手改文件：非法 matcher 跳过整组，非法 timeout/非 bool async 逐项跳过 handler。"""
+    path = runtime_paths.account_user_hooks_file(ACCOUNT)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"hooks": {"PreToolUse": [
+        {"matcher": "([", "hooks": [{"type": "command", "command": "x"}]},
+        {"hooks": [
+            {"type": "command", "command": "a", "timeout": 999},
+            {"type": "command", "command": "b", "async": "yes"},
+            {"type": "command", "command": "ok"},
+        ]},
+    ]}}), encoding="utf-8")
+    cfg = user_hooks.load_user_hooks(ACCOUNT)
+    assert any("matcher:PreToolUse:0" in s for s in cfg.skipped)
+    assert any("handler:PreToolUse:1:0" in s for s in cfg.skipped)
+    assert any("handler:PreToolUse:1:1" in s for s in cfg.skipped)
+    groups = cfg.events["PreToolUse"]
+    assert len(groups) == 1
+    assert groups[0].handlers[0].command == "ok"

@@ -406,18 +406,20 @@ function parseUserHooks(body: Record<string, unknown>): UserHooksDraft {
   if (typeof hooksRaw === "object" && hooksRaw !== null && !Array.isArray(hooksRaw)) {
     for (const [event, groups] of Object.entries(hooksRaw as Record<string, unknown>)) {
       if (!Array.isArray(groups)) continue;
-      hooks[event] = groups.flatMap((g): UserHookGroupDraft[] => {
-        if (typeof g !== "object" || g === null || Array.isArray(g)) return [];
+      // 保真保留原始组/ handler 位置（不压缩索引）：与统一清单原始位置键及服务端 state 键对齐，
+      // 手改文件的非法组/非对象项占位保留，整份提交不丢内容、编辑/启停/删除命中正确位置。
+      hooks[event] = groups.map((g): UserHookGroupDraft => {
+        if (typeof g !== "object" || g === null || Array.isArray(g)) return { hooks: [] };
         const group = g as Record<string, unknown>;
-        if (!Array.isArray(group.hooks)) return [];
-        const handlers = group.hooks.filter(
-          (h): h is Record<string, unknown> =>
-            typeof h === "object" && h !== null && !Array.isArray(h),
-        );
-        return [{
+        const rawHandlers = Array.isArray(group.hooks) ? group.hooks : [];
+        const handlers = rawHandlers.map((h) =>
+          typeof h === "object" && h !== null && !Array.isArray(h)
+            ? h as Record<string, unknown>
+            : {});
+        return {
           ...(typeof group.matcher === "string" ? { matcher: group.matcher } : {}),
           hooks: handlers,
-        }];
+        };
       });
     }
   }

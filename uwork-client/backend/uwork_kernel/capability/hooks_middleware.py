@@ -291,14 +291,14 @@ def _merge_permission_decision(
     if aggregate.decision == "deny":
         return PermissionDecision(
             behavior=PermissionBehavior.DENY,
-            message="；".join(aggregate.reasons) or "插件 hooks 拒绝本次工具调用",
+            message="；".join(aggregate.reasons) or "hooks 拒绝本次工具调用",
             decision_reason="hooks:deny",
         )
     if aggregate.failed:
         message = (
             "本平台 hooks 不可用（沙箱不可用），已按 fail-closed 拒绝本次工具调用"
             if aggregate.unavailable
-            else "插件 hooks 执行失败，已按 fail-closed 拒绝本次工具调用"
+            else "hooks 执行失败，已按 fail-closed 拒绝本次工具调用"
         )
         return PermissionDecision(
             behavior=PermissionBehavior.DENY,

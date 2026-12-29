@@ -176,4 +176,60 @@ describe("Hooks 设置页（统一聚合＋用户级增删改）", () => {
     await userEvent.click(screen.getByRole("button", { name: /重\s*试/ }));
     expect(await screen.findByText("暂无已配置的 hooks")).toBeInTheDocument();
   });
+
+  it("用户配置未加载/失败时禁止用户级写面（防空基线覆盖真实配置）", async () => {
+    const hooksUser = vi.fn().mockResolvedValue({ status: 503, body: { detail: "内核不可达" } });
+    stubBridge({ hooksUser });
+    renderPage();
+    const postSection = (await screen.findByRole("heading", { name: "PostToolUse" }))
+      .closest("section") as HTMLElement;
+    const toggle = within(postSection).getByRole("switch", { name: "启用用户级钩子 echo hi" });
+    expect(toggle).toBeDisabled();
+    expect(screen.getByRole("button", { name: "新增钩子" })).toBeDisabled();
+    await userEvent.click(toggle);
+    expect(hooksUserSaveBridge).not.toHaveBeenCalled();
+    expect(await screen.findByText(/用户级 hooks 读取失败/)).toBeInTheDocument();
+  });
+
+  it("删除需二次确认，确认后才整份保存", async () => {
+    stubBridge();
+    renderPage();
+    const postSection = (await screen.findByRole("heading", { name: "PostToolUse" }))
+      .closest("section") as HTMLElement;
+    await userEvent.click(within(postSection).getByRole("button", { name: "删除钩子 echo hi" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(hooksUserSaveBridge).not.toHaveBeenCalled();
+    await userEvent.click(within(dialog).getByRole("button", { name: "确认删除" }));
+    await waitFor(() => expect(hooksUserSaveBridge).toHaveBeenCalled());
+  });
+
+  it("新增钩子填写命令后整份保存", async () => {
+    stubBridge();
+    renderPage();
+    await screen.findByRole("heading", { name: "PostToolUse" });
+    await userEvent.click(screen.getByRole("button", { name: "新增钩子" }));
+    const dialog = await screen.findByRole("dialog");
+    await userEvent.type(within(dialog).getByRole("textbox", { name: "命令" }), "echo new");
+    await userEvent.click(within(dialog).getByRole("button", { name: /保\s*存/ }));
+    await waitFor(() => expect(hooksUserSaveBridge).toHaveBeenCalled());
+    const payload = hooksUserSaveBridge.mock.calls[0][0];
+    expect(payload.hooks.PreToolUse.at(-1).hooks.at(-1).command).toBe("echo new");
+  });
+
+  it("保存失败保留草稿，重试复用同一份配置", async () => {
+    hooksUserSaveBridge.mockResolvedValue({
+      status: 422, body: { detail: { code: "USER_HOOKS_CONFIG_INVALID", message: "配置非法" } },
+    });
+    stubBridge();
+    renderPage();
+    const postSection = (await screen.findByRole("heading", { name: "PostToolUse" }))
+      .closest("section") as HTMLElement;
+    await userEvent.click(within(postSection).getByRole("switch", { name: "启用用户级钩子 echo hi" }));
+    await waitFor(() => expect(hooksUserSaveBridge).toHaveBeenCalledTimes(1));
+    const firstPayload = hooksUserSaveBridge.mock.calls[0][0];
+    expect(firstPayload.state["PostToolUse:0:0"]).toBe(false);
+    await userEvent.click(screen.getByRole("button", { name: /重\s*试/ }));
+    await waitFor(() => expect(hooksUserSaveBridge).toHaveBeenCalledTimes(2));
+    expect(hooksUserSaveBridge.mock.calls[1][0]).toEqual(firstPayload);
+  });
 });

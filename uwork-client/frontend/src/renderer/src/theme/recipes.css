@@ -771,7 +771,7 @@
 }
 .uw-detail-hooks-list {
   margin: 0;
-  padding-left: 18px;
+  padding-left: var(--uw-space-4);
 }
 
 .uw-detail-summary {

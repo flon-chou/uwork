@@ -74,6 +74,7 @@ class SandboxConfig:
     network_allow: bool = False
     env: Mapping[str, str] = field(default_factory=dict)
     stdin_data: bytes | None = None
+    var_names: tuple[str, str] = ("PLUGIN_ROOT", "PLUGIN_DATA")
 
     @classmethod
     def for_plugin(
@@ -84,6 +85,7 @@ class SandboxConfig:
         mode: SandboxMode | None = None,
         stdin_data: bytes | None = None,
         env: Mapping[str, str] | None = None,
+        var_names: tuple[str, str] = ("PLUGIN_ROOT", "PLUGIN_DATA"),
     ) -> SandboxConfig:
         root = os.path.realpath(plugin_root)
         data = os.path.realpath(plugin_data)
@@ -91,8 +93,8 @@ class SandboxConfig:
             raise ValueError("沙箱路径不得含换行")
         selected = mode if mode is not None else detect_capability().mode
         env_map = dict(env or {})
-        env_map["PLUGIN_ROOT"] = root
-        env_map["PLUGIN_DATA"] = data
+        env_map[var_names[0]] = root
+        env_map[var_names[1]] = data
         return cls(
             mode=selected,
             mounts=(MountSpec(root, writable=False), MountSpec(data, writable=True)),
@@ -101,6 +103,7 @@ class SandboxConfig:
             network_allow=False,
             env=env_map,
             stdin_data=stdin_data,
+            var_names=var_names,
         )
 
     def readable_roots(self) -> tuple[str, ...]:
@@ -148,7 +151,7 @@ def detect_capability() -> SandboxCapability:
 
 
 def build_child_env(config: SandboxConfig) -> dict[str, str]:
-    """白名单环境：基础运行变量＋config.env；PLUGIN_ROOT/PLUGIN_DATA 恒置末位。"""
+    """白名单环境：基础运行变量＋config.env；根/数据变量（var_names）恒置末位。"""
     env: dict[str, str] = {}
     for key in BASELINE_ENV_KEYS:
         value = config.env.get(key) or os.environ.get(key)
@@ -158,6 +161,6 @@ def build_child_env(config: SandboxConfig) -> dict[str, str]:
     env.setdefault("PATH", "/usr/bin:/bin")
     env["HOME"] = str(config.env.get("HOME") or config.plugin_data)
     env["TMPDIR"] = str(config.env.get("TMPDIR") or config.plugin_data)
-    env["PLUGIN_ROOT"] = config.plugin_root
-    env["PLUGIN_DATA"] = config.plugin_data
+    env[config.var_names[0]] = config.plugin_root
+    env[config.var_names[1]] = config.plugin_data
     return env

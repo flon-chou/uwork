@@ -542,6 +542,8 @@ function accountClearTargets(accountId: string): string[] {
     path.join(dir, "knowledge_bases"),
     path.join(dir, "capabilities"),
     path.join(dir, "skills"),
+    path.join(dir, "hooks"),
+    path.join(dir, "hook-data"),
   ];
   if (existsSync(dir)) {
     try {
@@ -549,6 +551,7 @@ function accountClearTargets(accountId: string): string[] {
         if (
           entry.startsWith(".notification-state.json.tmp-")
           || (entry.startsWith(".personal-preference.json.") && entry.endsWith(".tmp"))
+          || (entry.startsWith(".hooks.json.") && entry.endsWith(".tmp"))
         ) {
           targets.push(path.join(dir, entry));
         }

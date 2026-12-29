@@ -135,4 +135,27 @@ describe("hooks 统一清单与用户级写面桥接", () => {
     });
     await expect(saveUserHooks({ hooks: {}, state: {} })).rejects.toThrow();
   });
+
+  it("useUserHooks 保真保留原始位置（手改非法组/非对象项不压缩索引）", async () => {
+    vi.stubGlobal("uwork", {
+      capabilities: {
+        hooksUser: vi.fn(async () => ({
+          status: 200,
+          body: {
+            hooks: { PreToolUse: [
+              "invalid-group",
+              { matcher: "Write", hooks: [null, { type: "command", command: "echo hi" }] },
+            ] },
+            state: {},
+          },
+        })),
+      },
+    });
+    const { result } = renderHook(() => useUserHooks(), { wrapper: wrapper() });
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    const groups = result.current.data?.hooks.PreToolUse ?? [];
+    expect(groups).toHaveLength(2);
+    expect(groups[1].hooks).toHaveLength(2);
+    expect(groups[1].hooks[1].command).toBe("echo hi");
+  });
 });

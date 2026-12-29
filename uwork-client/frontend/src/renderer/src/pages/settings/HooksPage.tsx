@@ -254,6 +254,9 @@ export function HooksPage() {
   const [toggling, setToggling] = useState<string | null>(null);
   const [actionError, setActionError] = useState<{ row: HooksPluginRow; checked: boolean } | null>(null);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const [deleteTarget, setDeleteTarget] = useState<
+    { event: string; gi: number; hi: number; summary: string } | null
+  >(null);
 
   useEffect(() => {
     setDraftState(null);
@@ -263,6 +266,9 @@ export function HooksPage() {
 
   const baseline: UserHooksDraft = userHooks.data ?? { hooks: {}, state: {} };
   const draft = draftState ?? baseline;
+  // 用户级写面门控于用户配置查询：未加载/失败时禁止整份 PUT，防空基线覆盖真实配置（防覆盖先例）
+  const userReady = userHooks.isSuccess;
+  const userLocked = !userReady || saving;
 
   const invalidate = async (): Promise<void> => {
     await Promise.all([
@@ -353,10 +359,19 @@ export function HooksPage() {
   return (
     <SettingsSections data-testid="hooks-page">
       <div className="uw-hooks-toolbar">
-        <Button type="primary" onClick={() => { setEditing(null); setModalOpen(true); }}>
+        <Button type="primary" disabled={userLocked} onClick={() => { setEditing(null); setModalOpen(true); }}>
           新增钩子
         </Button>
       </div>
+      {userHooks.isError && (
+        <SettingsSection title="提示">
+          <SettingsCard>
+            <SettingsInlineError onRetry={() => void userHooks.refetch()}>
+              用户级 hooks 读取失败，请重试后再编辑。
+            </SettingsInlineError>
+          </SettingsCard>
+        </SettingsSection>
+      )}
       {actionError !== null && (
         <SettingsSection title="提示">
           <SettingsCard>
@@ -423,19 +438,21 @@ export function HooksPage() {
                                 size="small"
                                 aria-label={`启用用户级钩子 ${summary}`}
                                 checked={enabled}
-                                disabled={saving}
+                                disabled={userLocked}
                                 loading={saving}
                                 onChange={(checked) => toggleUser(event, gi, hi, checked)}
                               />
                               <SettingsIconButton
                                 label={`编辑钩子 ${summary}`}
                                 icon={<EditOutlined aria-hidden />}
+                                disabled={userLocked}
                                 onClick={() => { setEditing({ event, group: gi, handler: hi }); setModalOpen(true); }}
                               />
                               <SettingsIconButton
                                 label={`删除钩子 ${summary}`}
                                 icon={<DeleteOutlined aria-hidden />}
-                                onClick={() => deleteUser(event, gi, hi)}
+                                disabled={userLocked}
+                                onClick={() => setDeleteTarget({ event, gi, hi, summary })}
                               />
                             </div>
                           )}
@@ -511,6 +528,22 @@ export function HooksPage() {
         onClose={() => { setModalOpen(false); setEditing(null); }}
         onSubmit={submitForm}
       />
+      <Modal
+        open={deleteTarget !== null}
+        title="删除钩子？"
+        okText="确认删除"
+        cancelText="取消"
+        okButtonProps={{ danger: true }}
+        onOk={() => {
+          if (deleteTarget !== null) {
+            deleteUser(deleteTarget.event, deleteTarget.gi, deleteTarget.hi);
+          }
+          setDeleteTarget(null);
+        }}
+        onCancel={() => setDeleteTarget(null)}
+      >
+        删除「{deleteTarget?.summary}」后立即保存生效，无法恢复。
+      </Modal>
     </SettingsSections>
   );
 }

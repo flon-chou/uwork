@@ -71,6 +71,7 @@ class HookInvocation:
     timeout: float
     plugin_root: str
     plugin_data: str
+    var_names: tuple[str, str] = ("PLUGIN_ROOT", "PLUGIN_DATA")
 
 
 HookRunner = Callable[[HookInvocation], Awaitable[ExecResult]]
@@ -131,6 +132,7 @@ async def _sandbox_runner(invocation: HookInvocation) -> ExecResult:
             invocation.plugin_data,
             stdin_data=invocation.stdin,
             env=invocation.env,
+            var_names=invocation.var_names,
         )
         backend = SandboxedBackend(config)
         return await backend.exec_shell(
@@ -174,6 +176,7 @@ async def run_hook(
         timeout=timeout,
         plugin_root=root,
         plugin_data=data,
+        var_names=var_names,
     )
     execute = runner or _sandbox_runner
     try:

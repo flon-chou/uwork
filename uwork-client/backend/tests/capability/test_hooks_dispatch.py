@@ -123,3 +123,17 @@ async def test_shell_form_argv_and_env(tmp_path: Path) -> None:
     assert inv.argv[-1] == "echo " + inv.env["HOOK_ROOT"]
     assert "HOOK_ROOT" in inv.env and "HOOK_DATA" in inv.env
     assert "PLUGIN_ROOT" not in inv.env
+
+
+def test_user_hook_child_env_uses_hook_names(tmp_path: Path) -> None:
+    """沙箱最终 child env 按 var_names 注入：用户级 HOOK_*，不泄漏 PLUGIN_*。"""
+    import os
+
+    from uwork_kernel.sandbox.config import SandboxConfig, build_child_env
+
+    config = SandboxConfig.for_plugin(
+        tmp_path, tmp_path / "data", var_names=("HOOK_ROOT", "HOOK_DATA"))
+    env = build_child_env(config)
+    assert env["HOOK_ROOT"] == os.path.realpath(tmp_path)
+    assert "HOOK_DATA" in env
+    assert "PLUGIN_ROOT" not in env and "PLUGIN_DATA" not in env

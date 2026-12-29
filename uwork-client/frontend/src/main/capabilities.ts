@@ -51,7 +51,12 @@ async function kernelHooksJson(
   } catch {
     return { status: 503, body: { detail: "内核未启动或不可达" } };
   }
-  const text = await response.text();
+  let text: string;
+  try {
+    text = await response.text();
+  } catch {
+    return { status: 503, body: { detail: "内核未启动或不可达" } };
+  }
   let parsed: Record<string, unknown> = {};
   if (text) {
     try {

@@ -39,4 +39,13 @@ def test_regex_unanchored() -> None:
 
 
 def test_tool_match_events() -> None:
-    assert TOOL_MATCH_EVENTS == frozenset({"PreToolUse", "PostToolUse"})
+    assert TOOL_MATCH_EVENTS == frozenset({
+        "PreToolUse", "PostToolUse", "PermissionRequest", "PostToolUseFailure",
+    })
+
+
+def test_permission_request_matches_by_tool_name() -> None:
+    assert "PermissionRequest" in TOOL_MATCH_EVENTS
+    m = normalize_matcher("Bash")
+    assert matcher_matches(m, "Bash")
+    assert not matcher_matches(m, "Read")

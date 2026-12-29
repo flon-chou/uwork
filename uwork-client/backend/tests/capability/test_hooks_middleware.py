@@ -16,13 +16,17 @@ from agentscope.tool import ToolResponse
 from agentscope.types import ReplyFinishedReason
 
 from uwork_kernel.capability.assembly import AssemblyInput
-from uwork_kernel.capability.hooks_manifest import HOOKS_SCHEMA_1_1_0
+from uwork_kernel.capability.hooks_manifest import HOOKS_SCHEMA_1_1_0, Handler
 from uwork_kernel.capability.hooks_middleware import (
     MAX_STOP_CONTINUATIONS,
     HooksMiddleware,
 )
+from uwork_kernel.capability.hooks_middleware_support import (
+    discretionary_ask,
+    merge_permission_decision,
+)
 from uwork_kernel.capability.hooks_registry import HookRegistry
-from uwork_kernel.capability.hooks_runtime import HookAggregate
+from uwork_kernel.capability.hooks_runtime import HookAggregate, HookBinding
 from uwork_kernel.capability.plugin_manifest import PLUGIN_SCHEMA_1_1_0
 from uwork_kernel.platform.db import init_databases
 
@@ -98,6 +102,39 @@ def _setup(
 
 def _middleware(registry: HookRegistry, tmp_path: Path) -> HooksMiddleware:
     return HooksMiddleware(lambda: registry, cwd=str(tmp_path))
+
+
+def _new_event_registry(tmp_path: Path, events: dict[str, str]) -> HookRegistry:
+    """用户源扩展事件绑定（插件源恒标准五事件，不可载扩展事件）。"""
+    bindings: dict[str, list[HookBinding]] = {}
+    for event, body in events.items():
+        root = tmp_path / f"root-{event}"
+        hook_dir = root / "hooks"
+        hook_dir.mkdir(parents=True, exist_ok=True)
+        script = hook_dir / "hook"
+        script.write_text("#!/bin/sh\n" + body, encoding="utf-8")
+        script.chmod(0o755)
+        bindings[event] = [HookBinding(
+            "user", root, tmp_path / f"data-{event}",
+            Handler(command="./hooks/hook"), source="user",
+        )]
+    return HookRegistry.from_bindings(bindings)
+
+
+def _record_script(context: str) -> str:
+    return (
+        "input=$(cat)\n"
+        "printf '%s\\n' \"$input\" >> \"$PLUGIN_DATA/events.log\"\n"
+        "printf '%s' '{\"additional_context\":\"" + context + "\"}'\n"
+    )
+
+
+def _decision_script(payload: str) -> str:
+    return (
+        "input=$(cat)\n"
+        "printf '%s\\n' \"$input\" >> \"$PLUGIN_DATA/events.log\"\n"
+        "printf '%s' '" + payload + "'\n"
+    )
 
 
 async def test_pretooluse_deny_blocks(tmp_path: Path) -> None:
@@ -476,3 +513,229 @@ async def test_prompt_context_injected_on_reasoning(tmp_path: Path) -> None:
     assert events == ["reasoning"]
     hints = [b.hint for b in agent.state.blocks if isinstance(b, HintBlock)]
     assert "产品注入的上下文" in hints
+
+
+async def test_posttooluse_failure_triggers_on_error(tmp_path: Path) -> None:
+    registry = _new_event_registry(tmp_path, {
+        "PostToolUse": _record_script("成功上下文"),
+        "PostToolUseFailure": _record_script("失败上下文"),
+    })
+    mw = _middleware(registry, tmp_path)
+    agent = _FakeAgent()
+    call = ToolCallBlock(id="c1", name="Read", input='{"file_path":"/tmp/a"}')
+    response = ToolResponse(content=[TextBlock(text="boom")], state=ToolResultState.ERROR)
+
+    async def next_handler(**_kwargs: Any) -> Any:
+        yield response
+
+    results = [item async for item in mw.on_acting(agent, {"tool_call": call}, next_handler)]
+    assert results == [response]
+    hints = [b.hint for b in agent.state.blocks if isinstance(b, HintBlock)]
+    assert hints == ["失败上下文"]
+    logged = (tmp_path / "data-PostToolUseFailure" / "events.log").read_text(encoding="utf-8")
+    assert '"hook_event_name":"PostToolUseFailure"' in logged
+    assert '"error":"boom"' in logged
+    assert not (tmp_path / "data-PostToolUse" / "events.log").exists()
+
+
+async def test_posttooluse_success_does_not_trigger_failure(tmp_path: Path) -> None:
+    registry = _new_event_registry(tmp_path, {
+        "PostToolUse": _record_script("成功上下文"),
+        "PostToolUseFailure": _record_script("失败上下文"),
+    })
+    mw = _middleware(registry, tmp_path)
+    agent = _FakeAgent()
+    call = ToolCallBlock(id="c1", name="Read", input='{"file_path":"/tmp/a"}')
+    response = ToolResponse(content=[TextBlock(text="ok")], state=ToolResultState.SUCCESS)
+
+    async def next_handler(**_kwargs: Any) -> Any:
+        yield response
+
+    results = [item async for item in mw.on_acting(agent, {"tool_call": call}, next_handler)]
+    assert results == [response]
+    hints = [b.hint for b in agent.state.blocks if isinstance(b, HintBlock)]
+    assert hints == ["成功上下文"]
+    assert not (tmp_path / "data-PostToolUseFailure" / "events.log").exists()
+
+
+@pytest.mark.parametrize("state", [ToolResultState.INTERRUPTED, ToolResultState.DENIED])
+async def test_posttooluse_failure_skipped_for_non_error(
+    tmp_path: Path, state: ToolResultState
+) -> None:
+    registry = _new_event_registry(tmp_path, {
+        "PostToolUse": _record_script("成功上下文"),
+        "PostToolUseFailure": _record_script("失败上下文"),
+    })
+    mw = _middleware(registry, tmp_path)
+    agent = _FakeAgent()
+    call = ToolCallBlock(id="c1", name="Read", input='{"file_path":"/tmp/a"}')
+    response = ToolResponse(content=[TextBlock(text="x")], state=state)
+
+    async def next_handler(**_kwargs: Any) -> Any:
+        yield response
+
+    results = [item async for item in mw.on_acting(agent, {"tool_call": call}, next_handler)]
+    assert results == [response]
+    assert agent.state.blocks == []
+    assert not (tmp_path / "data-PostToolUse" / "events.log").exists()
+    assert not (tmp_path / "data-PostToolUseFailure" / "events.log").exists()
+
+
+def test_merge_permission_decision_helpers() -> None:
+    base = PermissionDecision(PermissionBehavior.ASK, "ask", decision_reason="Mode: default")
+    assert discretionary_ask(base)
+    allowed = merge_permission_decision(base, HookAggregate(decision="allow"))
+    assert allowed.behavior == PermissionBehavior.ALLOW
+    denied = merge_permission_decision(
+        allowed, HookAggregate(decision="deny", reasons=("x",)))
+    assert denied.behavior == PermissionBehavior.DENY
+
+
+async def test_permission_request_allows_discretionary_ask(tmp_path: Path) -> None:
+    registry = _new_event_registry(tmp_path, {
+        "PermissionRequest": _decision_script('{"decision":"allow"}'),
+    })
+    mw = _middleware(registry, tmp_path)
+    agent = _FakeAgent()
+    call = SimpleNamespace(id="call-1", name="Read", state=None)
+
+    async def base(**_kwargs: Any) -> PermissionDecision:
+        return PermissionDecision(
+            PermissionBehavior.ASK, "ask", decision_reason="Mode: default")
+
+    decision = await mw.on_check_permission(
+        agent,
+        {"tool_call": call, "tool": object(), "tool_input": {"file_path": "/tmp/a"}},
+        base,
+    )
+    assert decision.behavior == PermissionBehavior.ALLOW
+    logged = (tmp_path / "data-PermissionRequest" / "events.log").read_text(encoding="utf-8")
+    assert '"hook_event_name":"PermissionRequest"' in logged
+    assert '"tool_name":"Read"' in logged
+
+
+@pytest.mark.parametrize("behavior", [PermissionBehavior.ALLOW, PermissionBehavior.DENY])
+async def test_permission_request_not_triggered_for_non_ask(
+    tmp_path: Path, behavior: PermissionBehavior
+) -> None:
+    registry = _new_event_registry(tmp_path, {
+        "PermissionRequest": _decision_script('{"decision":"allow"}'),
+    })
+    mw = _middleware(registry, tmp_path)
+    agent = _FakeAgent()
+    call = SimpleNamespace(id="call-1", name="Read", state=None)
+    base_decision = PermissionDecision(behavior, "engine")
+
+    async def base(**_kwargs: Any) -> PermissionDecision:
+        return base_decision
+
+    decision = await mw.on_check_permission(
+        agent, {"tool_call": call, "tool": object(), "tool_input": {}}, base
+    )
+    assert decision is base_decision
+    assert not (tmp_path / "data-PermissionRequest" / "events.log").exists()
+
+
+async def test_permission_request_allow_respects_safety_ask(tmp_path: Path) -> None:
+    registry = _new_event_registry(tmp_path, {
+        "PermissionRequest": _decision_script('{"decision":"allow"}'),
+    })
+    mw = _middleware(registry, tmp_path)
+    agent = _FakeAgent()
+    call = SimpleNamespace(id="call-1", name="Read", state=None)
+    base_decision = PermissionDecision(
+        PermissionBehavior.ASK, "safety", decision_reason="Safety check: x", bypass_immune=True
+    )
+
+    async def base(**_kwargs: Any) -> PermissionDecision:
+        return base_decision
+
+    decision = await mw.on_check_permission(
+        agent, {"tool_call": call, "tool": object(), "tool_input": {}}, base
+    )
+    assert decision is base_decision
+
+
+async def test_permission_request_deny_blocks(tmp_path: Path) -> None:
+    registry = _new_event_registry(tmp_path, {
+        "PermissionRequest": _decision_script(
+            '{"decision":"deny","reason":"permission denied by hook"}'),
+    })
+    mw = _middleware(registry, tmp_path)
+    agent = _FakeAgent()
+    call = SimpleNamespace(id="call-1", name="Read", state=None)
+
+    async def base(**_kwargs: Any) -> PermissionDecision:
+        return PermissionDecision(PermissionBehavior.ASK, "ask")
+
+    decision = await mw.on_check_permission(
+        agent, {"tool_call": call, "tool": object(), "tool_input": {}}, base
+    )
+    assert decision.behavior == PermissionBehavior.DENY
+    assert "permission denied by hook" in decision.message
+
+
+async def test_compact_hooks_wrap_next_handler(tmp_path: Path) -> None:
+    order = tmp_path / "order.log"
+    registry = _new_event_registry(tmp_path, {
+        "PreCompact": (
+            "input=$(cat)\n"
+            f"echo \"pre:$input\" >> \"{order}\"\n"
+            "printf '%s' '{\"additional_context\":\"压缩前\"}'\n"
+        ),
+        "PostCompact": (
+            "input=$(cat)\n"
+            f"echo \"post:$input\" >> \"{order}\"\n"
+            "printf '%s' '{\"additional_context\":\"压缩后\"}'\n"
+        ),
+    })
+    mw = _middleware(registry, tmp_path)
+    agent = _FakeAgent()
+
+    async def next_handler(**_kwargs: Any) -> None:
+        with order.open("a", encoding="utf-8") as handle:
+            handle.write("compress\n")
+
+    await mw.on_compress_context(agent, {}, next_handler)
+    lines = order.read_text(encoding="utf-8").splitlines()
+    assert len(lines) == 3
+    assert lines[0].startswith("pre:") and '"hook_event_name":"PreCompact"' in lines[0]
+    assert lines[1] == "compress"
+    assert lines[2].startswith("post:") and '"hook_event_name":"PostCompact"' in lines[2]
+    hints = [b.hint for b in agent.state.blocks if isinstance(b, HintBlock)]
+    assert hints == ["压缩前", "压缩后"]
+
+
+async def test_reply_stop_failure_and_interrupt_observed_not_swallowed(
+    tmp_path: Path,
+) -> None:
+    registry = _new_event_registry(tmp_path, {
+        "StopFailure": _record_script("停止失败上下文"),
+        "Interrupt": _record_script("中断上下文"),
+    })
+    mw = _middleware(registry, tmp_path)
+    agent = _FakeAgent()
+    failed = ReplyEndEvent(
+        session_id="session-1", reply_id="r1", finished_reason=ReplyFinishedReason.ERROR)
+    interrupted = ReplyEndEvent(
+        session_id="session-1", reply_id="r1",
+        finished_reason=ReplyFinishedReason.INTERRUPTED,
+    )
+    completed = ReplyEndEvent(
+        session_id="session-1", reply_id="r1",
+        finished_reason=ReplyFinishedReason.COMPLETED,
+    )
+
+    async def next_handler(**_kwargs: Any) -> Any:
+        yield failed
+        yield interrupted
+        yield completed
+
+    yielded = [e async for e in mw.on_reply(agent, {"inputs": None}, next_handler)]
+    assert yielded == [failed, interrupted, completed]
+    hints = [b.hint for b in agent.state.blocks if isinstance(b, HintBlock)]
+    assert hints == ["停止失败上下文", "中断上下文"]
+    failure_log = (tmp_path / "data-StopFailure" / "events.log").read_text(encoding="utf-8")
+    assert '"hook_event_name":"StopFailure"' in failure_log
+    interrupt_log = (tmp_path / "data-Interrupt" / "events.log").read_text(encoding="utf-8")
+    assert '"hook_event_name":"Interrupt"' in interrupt_log

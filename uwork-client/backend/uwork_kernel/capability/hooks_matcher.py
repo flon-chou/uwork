@@ -5,7 +5,9 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-TOOL_MATCH_EVENTS = frozenset({"PreToolUse", "PostToolUse"})
+TOOL_MATCH_EVENTS = frozenset({
+    "PreToolUse", "PostToolUse", "PermissionRequest", "PostToolUseFailure",
+})
 _EXACT_CHARS = frozenset(
     "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_- ,|"
 )

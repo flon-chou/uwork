@@ -35,7 +35,16 @@ _SCRUB_ENV_KEYS = frozenset({"UWORK_GATEWAY_TOKEN", "UWORK_KERNEL_SECRET"})
 _ENV_OUTPUT_KEYS = {
     "SessionStart": frozenset({"additional_context"}),
     "PostToolUse": frozenset({"additional_context"}),
+    "PostToolUseFailure": frozenset({"additional_context"}),
+    "PreCompact": frozenset({"additional_context"}),
+    "PostCompact": frozenset({"additional_context"}),
+    "StopFailure": frozenset({"additional_context"}),
+    "Interrupt": frozenset({"additional_context"}),
 }
+_CONTEXT_EVENTS = frozenset({
+    "SessionStart", "PostToolUse", "PostToolUseFailure",
+    "PreCompact", "PostCompact", "StopFailure", "Interrupt",
+})
 
 
 class HooksDeniedError(CodeMessageError):
@@ -218,7 +227,7 @@ def validate_hook_output(
         ):
             return dict(parsed), None
         return None, "invalid_output"
-    if event == "PreToolUse":
+    if event in ("PreToolUse", "PermissionRequest"):
         if parsed == {"decision": "allow"}:
             return {"decision": "allow"}, None
         if (
@@ -248,14 +257,14 @@ def merge_hook_results(event: str, results: Sequence[HookResult]) -> HookAggrega
         if not result.ok or not isinstance(result.decision, dict):
             continue
         decision = result.decision
-        if event in ("SessionStart", "PostToolUse"):
+        if event in _CONTEXT_EVENTS:
             contexts.append(str(decision["additional_context"]))
         elif event == "UserPromptSubmit":
             if decision.get("decision") == "deny":
                 reasons.append(str(decision["reason"]))
             elif "additional_context" in decision:
                 contexts.append(str(decision["additional_context"]))
-        elif event == "PreToolUse":
+        elif event in ("PreToolUse", "PermissionRequest"):
             if decision.get("decision") == "deny":
                 reasons.append(str(decision["reason"]))
             elif decision.get("decision") == "allow":
@@ -264,7 +273,7 @@ def merge_hook_results(event: str, results: Sequence[HookResult]) -> HookAggrega
             reasons.append(str(decision["reason"]))
     failed = any(not result.ok for result in results)
     details = tuple(result.detail for result in results if not result.ok)
-    if event == "PreToolUse":
+    if event in ("PreToolUse", "PermissionRequest"):
         decision_name = "deny" if reasons else "allow" if allows else None
     elif event == "UserPromptSubmit":
         decision_name = "deny" if reasons else None

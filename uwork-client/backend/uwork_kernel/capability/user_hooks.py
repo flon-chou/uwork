@@ -2,8 +2,8 @@
 
 command 双形态（无 args＝shell／有 args＝exec）、matcher 三档、timeout 默认随事件、
 async 后台、逐 handler 启停位置键。唯一写者＝保存端点：原子写＋位置键重算（保留仍存在
-的启停位）。外层非法抛 UserHooksError（用户源禁用，不影响插件源）；非五事件/非 command
-类型逐项 skipped 披露，不静默执行。
+的启停位）。外层非法抛 UserHooksError（用户源禁用，不影响插件源）；非可执行事件/非
+command 类型逐项 skipped 披露，不静默执行。
 """
 
 from __future__ import annotations
@@ -31,10 +31,18 @@ from uwork_kernel.platform.errors import CodeMessageError
 
 USER_HOOKS_CONFIG_INVALID = "USER_HOOKS_CONFIG_INVALID"
 
-# Claude Code 方言事件识别闭集；运行时仅五事件可执行，其余 skipped 披露
+# Claude Code 方言事件识别集（保存可写入）；运行时仅 EXECUTABLE_HOOK_EVENTS 可执行，
+# 其余（产品挂点事件/待接缝子代理等）load 时 skipped 披露（ADR-047）
 CLAUDE_HOOK_EVENTS = frozenset({
     "SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop",
-    "SubagentStop", "SessionEnd", "Notification", "PreCompact",
+    "PostToolUseFailure", "PermissionRequest", "PreCompact", "PostCompact",
+    "StopFailure", "Interrupt", "SubagentStop", "SessionEnd", "Notification",
+    "PreModelSwitch", "PostModelSwitch",
+})
+# 插件源恒 Agent Plugins 标准五事件；用户源额外可执行官方接缝六事件
+EXECUTABLE_HOOK_EVENTS = frozenset(HOOK_EVENTS) | frozenset({
+    "PostToolUseFailure", "PermissionRequest", "PreCompact", "PostCompact",
+    "StopFailure", "Interrupt",
 })
 _DEFAULT_TIMEOUT = 600.0
 _USER_PROMPT_TIMEOUT = 30.0
@@ -244,7 +252,7 @@ def load_user_hooks(account_id: str) -> UserHooksConfig:
     events: dict[str, tuple[UserGroup, ...]] = {}
     skipped: list[str] = []
     for event, members in hooks.items():
-        if event not in HOOK_EVENTS or not isinstance(members, list):
+        if event not in EXECUTABLE_HOOK_EVENTS or not isinstance(members, list):
             skipped.append(f"event:{event}")
             continue
         groups: list[UserGroup] = []

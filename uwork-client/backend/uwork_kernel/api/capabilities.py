@@ -129,6 +129,11 @@ def build_cli_runtime_router(
         }
         stored = store.replace(accepted)
         runtime.refresh()
+        if spawn_tokens is not None:
+            spawn_tokens.sync_cli_scopes({
+                cli_spawn_scope(str(entry["plugin_id"]), str(entry["component_path"]))
+                for entry in runtime.registry()["entries"]
+            })
         return {"status": "ok", "stored": stored}
 
     return router

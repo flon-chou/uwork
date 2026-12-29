@@ -393,9 +393,26 @@ def test_cli_router_launch_tokens_and_scoped_spawn_endpoint(
     assert exchange.json()["args"] == ["--json"]
     again = client.post("/v1/cli-spawn-env", json={"spawn_token": token})
     assert again.status_code == 200
+    # 撤销凭证：推送刷新即同步撤销作用域令牌，且交换端点按当前快照拒
+    revoked_push = client.put("/v1/cli-secrets", json={"secrets": {}})
+    assert revoked_push.status_code == 200
+    assert registry.resolve_cli(token) is None
+    assert client.post(
+        "/v1/cli-spawn-env", json={"spawn_token": token}).status_code == 403
+    # 重新授权：重新发放新令牌（旧令牌不可复活）
+    restored = client.put("/v1/cli-secrets", json={
+        "secrets": {"uwork:cli:demo-plugin:API_TOKEN": SECRET_VALUE}})
+    assert restored.status_code == 200
+    new_token = client.get("/v1/capabilities/cli").json()["entries"][0]["spawn_token"]
+    assert new_token != token
+    assert client.post(
+        "/v1/cli-spawn-env", json={"spawn_token": new_token}).status_code == 200
+    assert client.post(
+        "/v1/cli-spawn-env", json={"spawn_token": token}).status_code == 403
     # 停用后注册表不再发令牌，旧令牌同步撤销且交换拒
     assembly.state.set_enabled(PID, False)
     off = client.get("/v1/capabilities/cli").json()
     assert off["entries"] == []
-    denied = client.post("/v1/cli-spawn-env", json={"spawn_token": token})
+    assert registry.resolve_cli(new_token) is None
+    denied = client.post("/v1/cli-spawn-env", json={"spawn_token": new_token})
     assert denied.status_code == 403

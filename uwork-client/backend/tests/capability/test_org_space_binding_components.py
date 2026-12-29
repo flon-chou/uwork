@@ -297,12 +297,12 @@ async def test_org_space_excluded_plugin_cli_not_registered(
     _plugin(data_root, cli=True)
     directory = _directory(assembly)
     personal = await plugin_gate(directory, space_id=None)
-    personal_runtime = CliRuntime(assembly, env={})
+    personal_runtime = CliRuntime(assembly)
     assert [e.name for e in personal_runtime.refresh(
         allowed_plugins=personal).entries] == ["demo-cli"]
     org = await plugin_gate(directory, space_id=ORG_SPACE)
     assert org == set()
-    org_runtime = CliRuntime(assembly, env={})
+    org_runtime = CliRuntime(assembly)
     assert org_runtime.refresh(allowed_plugins=org).entries == ()
     assert org_runtime.registry()["entries"] == []
 

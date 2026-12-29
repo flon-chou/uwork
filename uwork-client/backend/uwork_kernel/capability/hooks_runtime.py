@@ -31,7 +31,7 @@ from uwork_kernel.sandbox.base import run_process
 
 HOOK_TIMEOUT_SECONDS = 30.0
 MAX_HOOK_OUTPUT_BYTES = 1024 * 1024
-_SCRUB_ENV_KEYS = frozenset({"UWORK_GATEWAY_TOKEN", "UWORK_KERNEL_SECRET"})
+_SCRUB_ENV_KEYS = frozenset({"UWORK_GATEWAY_TOKEN", "UWORK_KERNEL_SECRET", "UWORK_KERNEL_BEARER"})
 _ENV_OUTPUT_KEYS = {
     "SessionStart": frozenset({"additional_context"}),
     "PostToolUse": frozenset({"additional_context"}),

@@ -16,6 +16,7 @@ import asyncio
 import logging
 import os
 import shutil
+import sys
 import time
 from collections.abc import Awaitable, Callable
 from pathlib import Path
@@ -102,9 +103,12 @@ class SpaceExecutionWorkspace(LocalWorkspace):
     """workdir＝执行根；内部状态根（data/skills/sessions）留账号内部根；`.mcp` 不持久化。"""
 
     def __init__(self, *, workdir: str, state_root: str,
-                 skills: SkillSource | None = None, **kwargs: Any) -> None:
+                 skills: SkillSource | None = None, data_root: str | None = None,
+                 **kwargs: Any) -> None:
         self.state_root = os.path.abspath(state_root)
         self._skill_source = skills
+        self._data_root = data_root
+        self._sandbox_disclosed = False
         kwargs.setdefault("instructions", SPACE_WORKSPACE_INSTRUCTIONS)
         super().__init__(workdir=workdir, **kwargs)
 
@@ -123,6 +127,46 @@ class SpaceExecutionWorkspace(LocalWorkspace):
         if self._skill_source is None:
             return []
         return await self._skill_source.list_skills()
+
+    def _shell_backend(self) -> Any:
+        """模型 Bash/PowerShell 后端：沙箱可用走 seatbelt，不可用裸机披露（不拦死）。"""
+        from uwork_kernel.sandbox.backend import SandboxedBackend
+        from uwork_kernel.sandbox.config import SandboxConfig, detect_capability
+
+        capability = detect_capability()
+        if capability.supported:
+            config = SandboxConfig.for_execution_root(
+                self.workdir, data_root=self._data_root, mode=capability.mode)
+            return SandboxedBackend(config, capability=capability)
+        if not self._sandbox_disclosed:
+            self._sandbox_disclosed = True
+            LOGGER.warning(
+                "bash_sandbox.unavailable platform=%s reason=%s fallback=bare",
+                sys.platform, capability.reason or "unsupported_platform",
+            )
+        return self.get_backend()
+
+    async def list_tools(self) -> list[Any]:
+        """覆盖官方工具面：Bash/PowerShell 走沙箱后端，文件工具保持官方后端。"""
+        from agentscope.tool import Bash, Edit, Glob, Grep, PowerShell, Read, Write
+
+        backend = self.get_backend()
+        shell_backend = self._shell_backend()
+        glob_kwargs: dict[str, Any] = {"backend": backend}
+        if self._glob_helper_path is not None:
+            glob_kwargs["glob_helper_path"] = self._glob_helper_path
+        if os.name == "nt":
+            shell: Any = PowerShell(cwd=self.workdir, backend=shell_backend)
+        else:
+            shell = Bash(cwd=self.workdir, backend=shell_backend)
+        return [
+            shell,
+            Edit(backend=backend),
+            Glob(**glob_kwargs),
+            Grep(backend=backend),
+            Read(backend=backend),
+            Write(backend=backend),
+        ]
 
     def _state_path(self, derived: str) -> str:
         """把基类按 workdir 派生的路径映射到同一相对名下的状态根。"""
@@ -175,6 +219,7 @@ class ExecutionWorkspaceManager(LocalWorkspaceManager):
         skills: SkillSource | None = None,
         run_active: Callable[[str], Awaitable[bool]] | None = None,
         space_id_of: Callable[[str], str | None] | None = None,
+        data_root: str | None = None,
         **kwargs: Any,
     ) -> None:
         kwargs.setdefault("isolation", IsolationPolicy.PER_SESSION)
@@ -183,6 +228,7 @@ class ExecutionWorkspaceManager(LocalWorkspaceManager):
         self._skills = skills
         self._run_active = run_active
         self._space_id_of = space_id_of
+        self._data_root = data_root
 
     def _workdir_for(self, agent_id: str, session_id: str, workspace_id: str | None) -> str:
         default_root = os.path.join(self._basedir, "agents", agent_id)
@@ -252,6 +298,7 @@ class ExecutionWorkspaceManager(LocalWorkspaceManager):
                 state_root=os.path.join(self._basedir, "agents", agent_id),
                 default_mcps=self._default_mcps,
                 skills=skills,  # 不传 skill_paths：官方播种关闭（§3.2.1）
+                data_root=self._data_root,
             )
             await workspace.initialize()
             self._cache[key] = (workspace, time.monotonic())

@@ -13,7 +13,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 _TICKET_HEADER = "x-uwork-kernel-ticket"
 _USER_HEADER = b"x-user-id"
 
-DEFAULT_OPEN_PREFIXES = ("/v1/auth", "/v1/public")
+DEFAULT_OPEN_PREFIXES = ("/v1/auth", "/v1/public", "/v1/cli-spawn-env")
 
 
 def sign_ticket(secret: bytes, account_id: str, ttl_seconds: int = 300) -> str:

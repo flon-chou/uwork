@@ -34,8 +34,9 @@ class RuntimeAuthState:
 
     @classmethod
     def from_env(cls) -> RuntimeAuthState:
-        return cls(os.environ.get("UWORK_KERNEL_BEARER") or None,
-                   os.environ.get("UWORK_GATEWAY_TOKEN") or None)
+        login_token = os.environ.pop("UWORK_KERNEL_BEARER", None) or None
+        gateway_token = os.environ.pop("UWORK_GATEWAY_TOKEN", None) or None
+        return cls(login_token, gateway_token)
 
     def snapshot(self) -> AuthSnapshot:
         with self._lock:

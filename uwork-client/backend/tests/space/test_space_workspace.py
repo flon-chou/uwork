@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import logging
+import shutil
+import sys
 from pathlib import Path
 
 import pytest
@@ -225,3 +228,84 @@ def test_purge_official_skill_partitions_removes_legacy_dirs(tmp_path: Path) -> 
     assert (account / "agents" / "a1" / "sessions").is_dir()
     purge_official_skill_partitions(account)  # 幂等：无技能分区时无副作用
     assert (account / "agents" / "a1" / ".mcp").is_file()
+
+
+async def test_shell_tools_use_sandbox_backend_when_supported(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from agentscope.tool import LocalBackend
+
+    import uwork_kernel.sandbox.config as sandbox_config
+    from uwork_kernel.sandbox.backend import SandboxedBackend
+    from uwork_kernel.sandbox.config import SandboxCapability, SandboxMode
+
+    monkeypatch.setattr(
+        sandbox_config,
+        "detect_capability",
+        lambda: SandboxCapability(True, SandboxMode.SEATBELT, ""),
+    )
+    workspace = SpaceExecutionWorkspace(
+        workdir=str(tmp_path / "exec"),
+        state_root=str(tmp_path / "state"),
+        data_root=str(tmp_path / "data"),
+    )
+    await workspace.initialize()
+    tools = await workspace.list_tools()
+    by_name = {tool.name: tool for tool in tools}
+    assert isinstance(by_name["Bash"]._backend, SandboxedBackend)
+    # 文件工具保持官方后端（沙箱只约束 shell 子进程文件系统）
+    assert type(by_name["Read"]._backend) is LocalBackend
+
+
+async def test_shell_backend_falls_back_to_bare_and_discloses(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    from agentscope.tool import LocalBackend
+
+    import uwork_kernel.sandbox.config as sandbox_config
+    from uwork_kernel.sandbox.backend import SandboxedBackend
+    from uwork_kernel.sandbox.config import SandboxCapability, SandboxMode
+
+    monkeypatch.setattr(
+        sandbox_config,
+        "detect_capability",
+        lambda: SandboxCapability(False, SandboxMode.UNAVAILABLE, "unsupported_platform"),
+    )
+    workspace = SpaceExecutionWorkspace(
+        workdir=str(tmp_path / "exec"),
+        state_root=str(tmp_path / "state"),
+    )
+    await workspace.initialize()
+    with caplog.at_level(logging.WARNING, logger="uwork_kernel.space.execution_root"):
+        tools = await workspace.list_tools()
+        await workspace.list_tools()
+    bash = next(tool for tool in tools if tool.name == "Bash")
+    backend = bash._backend
+    assert type(backend) is LocalBackend and not isinstance(backend, SandboxedBackend)
+    assert sum("bash_sandbox.unavailable" in record.message for record in caplog.records) == 1
+
+
+@pytest.mark.skipif(
+    not (sys.platform == "darwin" and shutil.which("sandbox-exec")),
+    reason="需要 macOS sandbox-exec",
+)
+async def test_workspace_bash_sandbox_blocks_outside_write(tmp_path: Path) -> None:
+    from shlex import quote
+
+    root = tmp_path / "exec"
+    root.mkdir()
+    workspace = SpaceExecutionWorkspace(
+        workdir=str(root),
+        state_root=str(tmp_path / "state"),
+        data_root=str(tmp_path / "data"),
+    )
+    await workspace.initialize()
+    tools = await workspace.list_tools()
+    bash = next(tool for tool in tools if tool.name == "Bash")
+    outside = tmp_path / "outside.txt"
+    agen = await bash(command=f"echo bad > {quote(str(outside))}")
+    _ = [chunk async for chunk in agen]
+    assert not outside.exists()
+    agen2 = await bash(command="echo ok > inside.txt")
+    _ = [chunk async for chunk in agen2]
+    assert (root / "inside.txt").read_text(encoding="utf-8").strip() == "ok"

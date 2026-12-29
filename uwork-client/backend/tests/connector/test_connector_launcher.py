@@ -38,6 +38,9 @@ from uwork_kernel.connector.launcher import (
     fetch_spawn_env,
     launcher_command,
 )
+from uwork_kernel.connector.launcher import (
+    main as launcher_main,
+)
 from uwork_kernel.connector.runtime import ConnectorRuntime
 from uwork_kernel.connector.secrets import CONNECTOR_AUTHORIZATION_MISSING, ConnectorSecretStore
 from uwork_kernel.platform.identity import sign_ticket, ticket_middleware_entry
@@ -46,6 +49,12 @@ CID = "conncccc4444"
 KEY = f"uwork:connector:{CID}:PARSER_TOKEN"
 SECRET = b"kernel-secret-for-test"
 ACCOUNT = "acct-stdio"
+
+
+def _option_value(args: list[str], name: str) -> str:
+    """按 ``--opt=value`` 形式取启动器选项值。"""
+    prefix = f"{name}="
+    return next(arg[len(prefix):] for arg in args if arg.startswith(prefix))
 
 PROBE_SERVER = '''\
 import os
@@ -145,8 +154,14 @@ def test_launcher_factory_override_has_no_credential_values(tmp_path: Path) -> N
     (spec,) = ConnectorDirectory.scan(tmp_path / "capabilities" / "connectors")
     command, args = factory.override(spec)
     assert command == "/opt/uwork-connector-launch"
-    assert args[:2] == ["--kernel-url", "http://127.0.0.1:18999"]
-    token = args[args.index("--spawn-token") + 1]
+    token = _option_value(args, "--spawn-token")
+    # 全部选项以 --opt=value 传递：值以 - 开头时启动器不会误当新选项
+    assert args == [
+        "--kernel-url=http://127.0.0.1:18999",
+        "--ticket=ticket-value",
+        f"--capability-id={CID}",
+        f"--spawn-token={token}",
+    ]
     assert registry.consume(token) == CID  # 令牌绑定能力且登记为 pending
     assert "plain-secret" not in json.dumps(args)
     plain = tmp_path / "capabilities" / "connectors" / "connplain0000"
@@ -154,6 +169,17 @@ def test_launcher_factory_override_has_no_credential_values(tmp_path: Path) -> N
     (plain / "connector.json").write_text(json.dumps({
         "mcp_type": "stdio", "command": "npx", "args": []}), encoding="utf-8")
     assert factory.override(ConnectorDirectory.load(plain)) is None  # 无凭证沿用真实 command
+
+
+def test_launcher_accepts_option_values_starting_with_dash() -> None:
+    """选项值以 - 开头时启动器仍能解析：等号形式传参，argparse 不再误当新选项。"""
+    code = launcher_main([
+        "--kernel-url=http://127.0.0.1:1",
+        "--ticket=-ticket",
+        "--capability-id=-capability",
+        "--spawn-token=-spawn-token",
+    ])
+    assert code == 2  # 解析通过；内核不可达按交换失败返回 2（argparse 拒收会抛 SystemExit）
 
 
 class _LiveServer:
@@ -245,13 +271,13 @@ async def test_stdio_spawn_env_full_chain_rotation_and_revoke(tmp_path: Path) ->
         # 零明文：.mcp 与账号数据根扫描均无凭证值；仅启动器＋能力＋一次性令牌
         persisted = (account_dir / "agentA" / ".mcp").read_text(encoding="utf-8")
         assert "stdio-secret-value" not in persisted
-        assert "--spawn-token" in persisted and "--ticket" in persisted
+        assert "--spawn-token=" in persisted and "--ticket=" in persisted
         for path in account_dir.rglob("*"):
             if path.is_file():
                 assert "stdio-secret-value" not in path.read_text(
                     encoding="utf-8", errors="ignore")
         args = json.loads(persisted)["mcps"]["agentA"]["s1"][0]["mcp_config"]["args"]
-        consumed_token = args[args.index("--spawn-token") + 1]
+        consumed_token = _option_value(args, "--spawn-token")
 
         # 重放拒：已消费令牌 403；无票据 401（壳层中间件）；未知令牌 403
         ticket = sign_ticket(SECRET, ACCOUNT, ttl_seconds=60)
@@ -348,12 +374,12 @@ def test_cli_launcher_exchanges_scoped_token_forwards_args_and_revokes(
     scope = "cli:pluginbbbb22:com.uwork/cli/cli.json"
     token = registry.issue_cli(scope)
     command, base = launcher_command()
-    argv = [
-        command, *base,
-        "--kernel-url", "", "--cli", "--spawn-token", token, "--", "hello",
-    ]
     with _LiveServer(app) as server:
-        argv[argv.index("--kernel-url") + 1] = server.base_url
+        argv = [
+            command, *base,
+            f"--kernel-url={server.base_url}",
+            "--cli", f"--spawn-token={token}", "--", "hello",
+        ]
         path_env = os.path.dirname(command) + os.pathsep + os.environ.get("PATH", "")
         env = {**os.environ, "PATH": path_env}
         first = subprocess.run(argv, capture_output=True, text=True, env=env, timeout=15)

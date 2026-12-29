@@ -93,11 +93,12 @@ export function buildShimContent(
   if (launcher.length === 0 || kernelUrl === "" || spawnToken === "") {
     throw new Error("CLI shim 需要启动器命令、内核地址与启动令牌");
   }
+  // 选项用 --opt=value：令牌可能以 - 开头，空格分隔会被启动器 argparse 当成新选项
   const launcherArgs = [
     ...launcher,
-    "--kernel-url", kernelUrl,
+    `--kernel-url=${kernelUrl}`,
     "--cli",
-    "--spawn-token", spawnToken,
+    `--spawn-token=${spawnToken}`,
     "--",
   ];
   if (platform === "win32") {

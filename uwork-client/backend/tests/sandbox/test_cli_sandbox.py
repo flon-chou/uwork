@@ -118,9 +118,9 @@ async def test_sandboxed_bash_runs_registered_cli_and_denies_others(
         shim = managed / "demo-cli"
         argv = [
             command, *base_args,
-            "--kernel-url", server.base_url,
+            f"--kernel-url={server.base_url}",
             "--cli",
-            "--spawn-token", token,
+            f"--spawn-token={token}",
         ]
         shim.write_text(
             "#!/bin/sh\nexec " + " ".join(shlex.quote(part) for part in argv)

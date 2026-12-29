@@ -141,11 +141,12 @@ class LauncherFactory:
             return None
         command, base = self._command or launcher_command()
         token = self.registry.issue(spec.capability_id)
+        # 选项一律用 --opt=value：令牌等值可能以 - 开头，空格分隔会被 argparse 当成新选项
         return command, [*base,
-                         "--kernel-url", self.kernel_url,
-                         "--ticket", self._ticket_factory(),
-                         "--capability-id", spec.capability_id,
-                         "--spawn-token", token]
+                         f"--kernel-url={self.kernel_url}",
+                         f"--ticket={self._ticket_factory()}",
+                         f"--capability-id={spec.capability_id}",
+                         f"--spawn-token={token}"]
 
 
 def build_indirection(
@@ -234,7 +235,11 @@ def exec_env(plan: SpawnPlan, base: Mapping[str, str] | None = None) -> dict[str
 
 
 def main(argv: list[str] | None = None) -> int:
-    """uwork-connector-launch 入口：换 env 后 exec 真实命令（不打印任何凭证）。"""
+    """uwork-connector-launch 入口：换 env 后 exec 真实命令（不打印任何凭证）。
+
+    调用方须以 ``--opt=value`` 形式传选项值：值以 ``-`` 开头时独立 argv 项会被 argparse
+    当成新选项而拒收（一次性令牌由 ``token_urlsafe`` 签发，约 1/64 以 ``-`` 开头）。
+    """
     parser = argparse.ArgumentParser(prog=LAUNCHER_NAME)
     parser.add_argument("--kernel-url", required=True)
     parser.add_argument("--ticket", default=None)

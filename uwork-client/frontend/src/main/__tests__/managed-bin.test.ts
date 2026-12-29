@@ -66,8 +66,8 @@ describe("managed-bin 注册表与 shim", () => {
     const posix = buildShimContent(entry, "darwin");
     expect(posix).toContain("#!/bin/sh");
     expect(posix).toContain(
-      "exec '/opt/uwork/uwork-connector-launch' '--kernel-url' 'http://127.0.0.1:18123' "
-      + "'--cli' '--spawn-token' 'scoped-token-1' '--' \"$@\"",
+      "exec '/opt/uwork/uwork-connector-launch' '--kernel-url=http://127.0.0.1:18123' "
+      + "'--cli' '--spawn-token=scoped-token-1' '--' \"$@\"",
     );
     expect(posix).not.toContain("DINGTALK_ENV");
     expect(posix).not.toContain("/abs/plugin/bin/dingtalk-cli");
@@ -75,7 +75,7 @@ describe("managed-bin 注册表与 shim", () => {
     const win = buildShimContent(entry, "win32");
     expect(win).toContain("@echo off");
     expect(win).toContain("--cli");
-    expect(win).toContain("--spawn-token");
+    expect(win).toContain("--spawn-token=scoped-token-1");
     expect(win).toContain("%*");
   });
 
@@ -101,7 +101,7 @@ describe("managed-bin 注册表与 shim", () => {
     expect(statSync(shim).mode & 0o111).toBeGreaterThan(0);
     const shimText = readFileSync(shim, "utf8");
     expect(shimText).toContain("/opt/uwork/uwork-connector-launch");
-    expect(shimText).toContain("'--spawn-token' 'scoped-token-1'");
+    expect(shimText).toContain("'--spawn-token=scoped-token-1'");
     expect(shimText).toContain("\"$@\"");
     const snapshotPath = path.join(binDir, "registry.json");
     const snapshot = JSON.parse(readFileSync(snapshotPath, "utf8")) as {
@@ -170,8 +170,8 @@ describe("managed-bin 注册表与 shim", () => {
     expect(result.ok).toBe(true);
     expect(result.written).toEqual(["demo-cli"]);
     const shim = readFileSync(path.join(binDir, "demo-cli"), "utf8");
-    expect(shim).toContain("'/opt/launch' '--kernel-url' 'http://127.0.0.1:18999'");
-    expect(shim).toContain("'token-abc'");
+    expect(shim).toContain("'/opt/launch' '--kernel-url=http://127.0.0.1:18999'");
+    expect(shim).toContain("'--spawn-token=token-abc'");
   });
 
   it("内核注册表不可达/非 200/缺启动器信息不清空既有 shim", async () => {

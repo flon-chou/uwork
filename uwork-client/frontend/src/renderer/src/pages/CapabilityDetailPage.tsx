@@ -5,7 +5,7 @@
 
 import { DownloadOutlined } from "@ant-design/icons";
 import { XMarkdown } from "@ant-design/x-markdown";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { App as AntdApp, Button, Segmented, Skeleton, Switch, Typography } from "antd";
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
@@ -14,10 +14,10 @@ import { formatDateTime } from "../format/datetime";
 import { stripFrontmatter } from "../format/frontmatter";
 import { isUpdateAvailable } from "../format/capabilityVersion";
 import {
-  hooksPluginBody,
   useCapabilityMarket,
   useCapabilityVersionContent,
   useInstalledCapabilities,
+  usePluginHooksBody,
   type CapabilityMarketItem,
   type InstalledCapabilityDetail,
 } from "../queries/capabilities";
@@ -323,54 +323,9 @@ function InstalledContent({ detail, secretRows }: {
   );
 }
 
-interface PluginHooksBodyView {
-  events: {
-    event: string;
-    handlers: { command: string; args: string[]; extensions: Record<string, unknown> }[];
-  }[];
-  skipped: string[];
-}
-
-function parsePluginHooksBody(body: Record<string, unknown>): PluginHooksBodyView {
-  const events = Array.isArray(body.events)
-    ? body.events.flatMap((entry): PluginHooksBodyView["events"] => {
-      if (typeof entry !== "object" || entry === null || Array.isArray(entry)) return [];
-      const event = entry as Record<string, unknown>;
-      if (typeof event.event !== "string" || event.event === "") return [];
-      const handlers = Array.isArray(event.handlers)
-        ? event.handlers.flatMap((h): PluginHooksBodyView["events"][number]["handlers"] => {
-          if (typeof h !== "object" || h === null || Array.isArray(h)) return [];
-          const handler = h as Record<string, unknown>;
-          if (typeof handler.command !== "string") return [];
-          const args = Array.isArray(handler.args)
-            ? handler.args.filter((a): a is string => typeof a === "string")
-            : [];
-          const extensions = typeof handler.extensions === "object"
-            && handler.extensions !== null && !Array.isArray(handler.extensions)
-            ? handler.extensions as Record<string, unknown>
-            : {};
-          return [{ command: handler.command, args, extensions }];
-        })
-        : [];
-      return [{ event: event.event, handlers }];
-    })
-    : [];
-  const skipped = Array.isArray(body.skipped)
-    ? body.skipped.filter((s): s is string => typeof s === "string")
-    : [];
-  return { events, skipped };
-}
-
 /** 插件 hooks 组件只读预览（§3.20.8；正文经 GET /v1/capabilities/{plugin_id}/hooks，无写面）。 */
 function PluginHooksPreview({ pluginId }: { pluginId: string }) {
-  const accountId = useAuthStore((session) => session?.accountId ?? null);
-  const query = useQuery({
-    queryKey: accountKey(accountId, "capability-hooks-body", pluginId),
-    queryFn: async (): Promise<PluginHooksBodyView> => {
-      const result = await hooksPluginBody(pluginId);
-      return parsePluginHooksBody(result.body);
-    },
-  });
+  const query = usePluginHooksBody(pluginId);
   if (query.isPending) {
     return <Skeleton active title={false} paragraph={{ rows: 2 }} />;
   }
@@ -385,7 +340,7 @@ function PluginHooksPreview({ pluginId }: { pluginId: string }) {
       {events.map((entry) => (
         <div key={entry.event} className="uw-detail-hooks-group">
           <h3 className="uw-detail-hooks-event">{entry.event}</h3>
-          <ul style={{ margin: 0, paddingLeft: 18 }}>
+          <ul className="uw-detail-hooks-list">
             {entry.handlers.map((handler, index) => (
               <li key={index}>
                 <code>{handler.command}</code>

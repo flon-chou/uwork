@@ -769,6 +769,10 @@
 .uw-detail-hooks-group code {
   word-break: break-all;
 }
+.uw-detail-hooks-list {
+  margin: 0;
+  padding-left: 18px;
+}
 
 .uw-detail-summary {
   margin: 0;

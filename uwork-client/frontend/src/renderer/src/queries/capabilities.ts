@@ -456,3 +456,54 @@ export async function hooksPluginBody(pluginId: string): Promise<AuthCallResult>
   if (result.status !== 200) throw new Error(failureText(result));
   return result;
 }
+
+/** 插件 hooks 正文投影（事件→handler command/args/extensions＋skipped；安全投影）。 */
+export interface PluginHooksBodyView {
+  events: {
+    event: string;
+    handlers: { command: string; args: string[]; extensions: Record<string, unknown> }[];
+  }[];
+  skipped: string[];
+}
+
+function parsePluginHooksBody(body: Record<string, unknown>): PluginHooksBodyView {
+  const events = Array.isArray(body.events)
+    ? body.events.flatMap((entry): PluginHooksBodyView["events"] => {
+      if (typeof entry !== "object" || entry === null || Array.isArray(entry)) return [];
+      const event = entry as Record<string, unknown>;
+      if (typeof event.event !== "string" || event.event === "") return [];
+      const handlers = Array.isArray(event.handlers)
+        ? event.handlers.flatMap((h): PluginHooksBodyView["events"][number]["handlers"] => {
+          if (typeof h !== "object" || h === null || Array.isArray(h)) return [];
+          const handler = h as Record<string, unknown>;
+          if (typeof handler.command !== "string") return [];
+          const args = Array.isArray(handler.args)
+            ? handler.args.filter((a): a is string => typeof a === "string")
+            : [];
+          const extensions = typeof handler.extensions === "object"
+            && handler.extensions !== null && !Array.isArray(handler.extensions)
+            ? handler.extensions as Record<string, unknown>
+            : {};
+          return [{ command: handler.command, args, extensions }];
+        })
+        : [];
+      return [{ event: event.event, handlers }];
+    })
+    : [];
+  const skipped = Array.isArray(body.skipped)
+    ? body.skipped.filter((s): s is string => typeof s === "string")
+    : [];
+  return { events, skipped };
+}
+
+/** 插件 hooks 正文只读查询（账号级；详情页预览消费，无 hooks 时 events/skipped 均空）。 */
+export function usePluginHooksBody(pluginId: string) {
+  const accountId = useAuthStore((session) => session?.accountId ?? null);
+  return useQuery({
+    queryKey: accountKey(accountId, "capability-hooks-body", pluginId),
+    queryFn: async (): Promise<PluginHooksBodyView> => {
+      const result = await hooksPluginBody(pluginId);
+      return parsePluginHooksBody(result.body);
+    },
+  });
+}

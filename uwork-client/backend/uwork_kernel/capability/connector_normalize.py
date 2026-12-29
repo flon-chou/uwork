@@ -57,6 +57,18 @@ def resolve_auth_type(explicit: object, headers_key_refs: object) -> str:
     return str(explicit)
 
 
+def normalize_key_ref_map(raw: object, field_name: str) -> dict[str, str]:
+    """name→key_ref 映射归一（§3.10 纠错同锚）：缺失/null 视为未声明；
+
+    非映射（含数组形态）抛 ValueError，由调用方映射为各自域错误码。
+    """
+    if raw is None:
+        return {}
+    if not isinstance(raw, Mapping):
+        raise ValueError(f"{field_name} 须为 name→key_ref 映射（数组形态已拒）")
+    return {str(name): str(ref) for name, ref in raw.items()}
+
+
 def mask_header_values(values: Mapping[str, object]) -> dict[str, str]:
     """标准 mcp.json headers 占位（零凭证值；仅 Bearer 方案保留前缀）。"""
     return {

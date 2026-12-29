@@ -121,6 +121,95 @@ def test_form_connector_writes_declared_name(env) -> None:
     assert manifest["mcp_type"] == "http"
 
 
+CONNECTOR_CID = "abcdabcdabcd"
+
+
+def _form_connector_http(**overrides) -> dict:
+    payload = {"kind": "connector", "display_name": "远程解析",
+               "capability_id": CONNECTOR_CID,
+               "mcp_type": "http", "url": "https://parse.internal/mcp"}
+    payload.update(overrides)
+    return payload
+
+
+def _connector_manifest(env, cid: str = CONNECTOR_CID) -> dict:
+    row = next(r for r in _rows(env[1]) if r["capability_id"] == cid)
+    return json.loads(
+        (env[1] / str(row["directory"]) / "connector.json").read_text(encoding="utf-8"))
+
+
+def test_form_connector_http_headers_derive_bearer(env) -> None:
+    """表单 http 连接器：headers_key_refs 只落 key_ref，Authorization 键名推导 bearer。"""
+    manager = _manager(env)
+    refs = {"Authorization": f"uwork:connector:{CONNECTOR_CID}:AUTHORIZATION"}
+    manager.create_custom(_form_connector_http(headers_key_refs=refs), "custom",
+                          confirmed=True, method="form")
+    manifest = _connector_manifest(env)
+    assert manifest["headers_key_refs"] == refs
+    assert manifest["auth_type"] == "bearer"
+    assert "env_key_refs" not in manifest
+
+
+def test_form_connector_http_headers_derive_custom_header(env) -> None:
+    """非 Authorization 请求头键名推导 custom-header；显式 auth_type 优先于推导。"""
+    manager = _manager(env)
+    refs = {"X-Api-Key": f"uwork:connector:{CONNECTOR_CID}:X_API_KEY"}
+    manager.create_custom(_form_connector_http(headers_key_refs=refs), "custom",
+                          confirmed=True, method="form")
+    assert _connector_manifest(env)["auth_type"] == "custom-header"
+
+
+def test_form_connector_http_no_headers_auth_none(env) -> None:
+    """无请求头凭证键的 http 连接器：auth_type=none，不写 headers_key_refs。"""
+    manager = _manager(env)
+    manager.create_custom(_form_connector_http(), "custom", confirmed=True,
+                          method="form")
+    manifest = _connector_manifest(env)
+    assert manifest["auth_type"] == "none"
+    assert "headers_key_refs" not in manifest
+
+
+@pytest.mark.parametrize("overrides", [
+    {"headers_key_refs": ["AUTHORIZATION"]},
+    {"env_key_refs": ["PARSE_TOKEN"]},
+    {"auth_type": "oauth2"},
+])
+def test_form_connector_invalid_declarations_rejected(env, overrides) -> None:
+    """数组形态映射与非法 auth_type 在装配面拒 CONNECTOR_MANIFEST_INVALID（零落盘）。"""
+    manager = _manager(env)
+    with pytest.raises(CustomCapabilityError) as info:
+        manager.create_custom(_form_connector_http(**overrides), "custom",
+                              confirmed=True, method="form")
+    assert info.value.code == "CONNECTOR_MANIFEST_INVALID"
+    assert _rows(env[1]) == []
+
+
+def test_form_connector_headers_plaintext_rejected(env) -> None:
+    """请求头映射值是凭证明文而非 key_ref 时同级扫描拒（§3.10 红线前置）。"""
+    manager = _manager(env)
+    with pytest.raises(CustomCapabilityError) as info:
+        manager.create_custom(_form_connector_http(
+            headers_key_refs={"Authorization": "sk-abcdefghijklmnopqrstuvwxyz0123456789"}),
+            "custom", confirmed=True, method="form")
+    assert info.value.code == CAPABILITY_CUSTOM_SCAN_REJECTED
+    assert _rows(env[1]) == []
+
+
+def test_form_connector_stdio_env_key_refs_regression(env) -> None:
+    """stdio 表单仍只落 env_key_refs，不写 headers_key_refs/auth_type。"""
+    manager = _manager(env)
+    refs = {"PARSE_TOKEN": f"uwork:connector:{CONNECTOR_CID}:PARSE_TOKEN"}
+    manager.create_custom({
+        "kind": "connector", "display_name": "本地解析",
+        "capability_id": CONNECTOR_CID,
+        "mcp_type": "stdio", "command": "parser", "env_key_refs": refs,
+    }, "custom", confirmed=True, method="form")
+    manifest = _connector_manifest(env)
+    assert manifest["env_key_refs"] == refs
+    assert "headers_key_refs" not in manifest
+    assert "auth_type" not in manifest
+
+
 def test_matrix_import_selfsigned(env) -> None:
     root, account_dir, installer = env
     manager = _manager(env)

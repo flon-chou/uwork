@@ -23,6 +23,11 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
+from uwork_kernel.capability.connector_normalize import (
+    AUTH_TYPES,
+    normalize_key_ref_map,
+    resolve_auth_type,
+)
 from uwork_kernel.capability.dialect import (
     DialectError,
     NormalizeResult,
@@ -39,6 +44,7 @@ from uwork_kernel.capability.staging_manifest import (
     scan_payload,
 )
 from uwork_kernel.capability.staging_plugin import PluginFormError, build_plugin_form_files
+from uwork_kernel.connector.directory import CONNECTOR_MANIFEST_INVALID
 from uwork_kernel.installer.guard import (
     CAPABILITY_ARCHIVE_INVALID,
     CAPABILITY_MANIFEST_INVALID,
@@ -303,10 +309,15 @@ def _stage_form(payload: dict[str, object], kind: str, cid: str,
                 raise CustomCapabilityError(
                     CAPABILITY_CUSTOM_INVALID, "http 连接器 url 非法")
             manifest["url"] = url
-        env_refs = payload.get("env_key_refs")
-        if isinstance(env_refs, dict):  # 只存 key_ref（§3.10）
-            manifest["env_key_refs"] = {
-                str(k): str(v) for k, v in env_refs.items()}
+        env_refs = _form_key_ref_map(payload, "env_key_refs")
+        if env_refs:  # 只存 key_ref（§3.10）
+            manifest["env_key_refs"] = env_refs
+        if mcp_type == "http":
+            headers_refs = _form_key_ref_map(payload, "headers_key_refs")
+            if headers_refs:
+                manifest["headers_key_refs"] = headers_refs
+            manifest["auth_type"] = _form_auth_type(
+                payload.get("auth_type"), headers_refs)
         permissions = payload.get("permissions")
         if isinstance(permissions, list):
             manifest["permissions"] = [str(p) for p in permissions]
@@ -334,6 +345,23 @@ def _stage_form(payload: dict[str, object], kind: str, cid: str,
         for name, data in files.items():
             zf.writestr(name, data)
     return archive
+
+def _form_key_ref_map(payload: dict[str, object], field_name: str) -> dict[str, str]:
+    """表单 name→key_ref 映射（§3.10 纠错同锚；数组形态拒 CONNECTOR_MANIFEST_INVALID）。"""
+    try:
+        return normalize_key_ref_map(payload.get(field_name), field_name)
+    except ValueError as exc:
+        raise CustomCapabilityError(CONNECTOR_MANIFEST_INVALID, str(exc)) from exc
+
+
+def _form_auth_type(explicit: object, headers_refs: dict[str, str]) -> str:
+    """http 认证方式：显式声明优先，缺省由请求头键名推导（connector_normalize 单源）。"""
+    if explicit is not None and explicit not in AUTH_TYPES:
+        raise CustomCapabilityError(
+            CONNECTOR_MANIFEST_INVALID,
+            f"auth_type 非法（oauth2 另期）：{explicit!r}")
+    return resolve_auth_type(explicit, headers_refs)
+
 
 def _stage_resources(resources: dict[object, object]) -> dict[str, bytes]:
     """插件自身资源（路径防逃逸＋同级扫描）。"""

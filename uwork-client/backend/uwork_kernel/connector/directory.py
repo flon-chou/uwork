@@ -34,6 +34,7 @@ from uwork_kernel.capability.connector_normalize import (
     HTTP_TRANSPORTS,
     derive_auth_type_from_key_refs,
     effective_transport,
+    normalize_key_ref_map,
 )
 from uwork_kernel.platform.errors import CodeMessageError
 
@@ -138,12 +139,11 @@ def scan_credential_plaintext(root: Path) -> list[Path]:
 
 def _key_ref_map(capability_id: str, raw: dict[str, object], field_name: str) -> dict[str, str]:
     """name→key_ref 映射（§3.10 纠错）；数组形态拒 CONNECTOR_MANIFEST_INVALID（开发期不兼容）。"""
-    value = raw.get(field_name, {})
-    if not isinstance(value, dict):
+    try:
+        return normalize_key_ref_map(raw.get(field_name), field_name)
+    except ValueError as exc:
         raise ConnectorError(
-            CONNECTOR_MANIFEST_INVALID,
-            f"{capability_id} {field_name} 须为 name→key_ref 映射（数组形态已拒）")
-    return {str(k): str(v) for k, v in value.items()}
+            CONNECTOR_MANIFEST_INVALID, f"{capability_id} {exc}") from exc
 
 
 def _credential_prefix(capability_id: str, raw: object) -> str:

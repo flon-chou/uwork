@@ -304,29 +304,6 @@ async def test_default_runner_is_unsandboxed_plain_process(tmp_path: Path) -> No
     assert outside.read_text(encoding="utf-8").strip() == "ok"
 
 
-async def test_default_runner_does_not_depend_on_sandbox_probe(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from uwork_kernel.sandbox import config as sandbox_config
-
-    class _Unsupported:
-        supported = False
-        mode = sandbox_config.SandboxMode.UNAVAILABLE
-        reason = "unsupported_platform"
-
-    monkeypatch.setattr(sandbox_config, "detect_capability", lambda: _Unsupported())
-    plugin = tmp_path / "plugin"
-    plugin.mkdir()
-    data = tmp_path / "data"
-    cmd = _script(
-        plugin,
-        "plain",
-        'cat > /dev/null\nprintf \'{"additional_context":"probe-free"}\'\n',
-    )
-    result = await run_hook(Handler(command=cmd), _event("SessionStart"), plugin, data)
-    assert result.ok and result.decision == {"additional_context": "probe-free"}
-
-
 def test_merge_userpromptsubmit_deny_discards_context() -> None:
     from uwork_kernel.capability.hooks_runtime import HookResult
 

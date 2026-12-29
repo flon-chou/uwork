@@ -1,4 +1,4 @@
-"""LocalSandbox 抽象与共享子进程收集（流式输出上限＋超时按进程组强杀）。"""
+"""共享子进程原语（流式输出上限＋超时按进程组强杀；§3.20.8/ADR-047）。"""
 
 from __future__ import annotations
 
@@ -6,10 +6,7 @@ import asyncio
 import contextlib
 import os
 import signal
-from abc import ABC, abstractmethod
 from dataclasses import dataclass
-
-from uwork_kernel.sandbox.config import SandboxConfig
 
 MAX_PROCESS_OUTPUT_BYTES = 1024 * 1024
 OUTPUT_LIMIT_SENTINEL = b"output limit exceeded"
@@ -23,26 +20,6 @@ class SandboxResult:
     stderr: bytes
     timed_out: bool = False
     output_limit_exceeded: bool = False
-
-
-class LocalSandbox(ABC):
-    """进程沙箱基类；enforced_fields 用于校验配置约束是否真被强制。"""
-
-    def __init__(self, config: SandboxConfig) -> None:
-        self._config = config
-
-    def enforced_fields(self) -> frozenset[str]:
-        return frozenset()
-
-    @abstractmethod
-    async def execute(
-        self,
-        argv: list[str],
-        *,
-        cwd: str,
-        timeout: float | None = None,
-    ) -> SandboxResult:
-        raise NotImplementedError
 
 
 async def _write_stdin(

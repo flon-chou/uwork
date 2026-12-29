@@ -246,6 +246,22 @@ export async function importCapability(input: {
   if (result.status !== 200) throw new Error(failureText(result));
 }
 
+/** 连接器手动注册表单输入（§3.12.1 custom form；只收凭证键名，值走钥匙串）。 */
+export interface ConnectorRegisterInput {
+  display_name: string;
+  mcp_type: "stdio" | "http";
+  command?: string;
+  args?: string[];
+  url?: string;
+  env_keys?: string[];
+}
+
+/** 连接器手动注册（主进程生成短 ID 与 env_key_refs key_ref，内核 _stage_form 落盘）。 */
+export async function registerConnector(input: ConnectorRegisterInput): Promise<void> {
+  const result = await window.uwork.capabilities.custom({ kind: "connector", ...input });
+  if (result.status !== 200) throw new Error(failureText(result));
+}
+
 /** hooks 读面事件计数（§3.20.8 G2；零命令/参数/正文）。 */
 export interface HookEventCount {
   event: string;

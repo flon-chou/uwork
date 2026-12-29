@@ -384,6 +384,16 @@ interface UworkBridge {
     /** F：导入落盘（origin=custom、confirmed=true、method=import；installed 不自动启用）。 */
     import: (input: {archive_path: string; kind: string; display_name?: string}) =>
       Promise<AuthCallResult>;
+    /** 连接器手动注册（§3.12.1 custom form；只传凭证键名，值走钥匙串）；主进程生成短 ID 与 key_ref。 */
+    custom: (input: {
+      kind: "connector";
+      display_name: string;
+      mcp_type: "stdio" | "http";
+      command?: string;
+      args?: string[];
+      url?: string;
+      env_keys?: string[];
+    }) => Promise<AuthCallResult>;
     uninstall: (capabilityId: string) => Promise<AuthCallResult>;
     orphans: () => Promise<AuthCallResult>;
     cleanupOrphans: (input: {

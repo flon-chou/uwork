@@ -173,6 +173,7 @@ const uworkStub: Window["uwork"] = {
     // F：导入面（空态 stub：预览视为用户取消）
     importPreview: () => ok({ canceled: true }),
     import: () => ok({}),
+    custom: () => ok({}),
     uninstall: () => ok({}),
     orphans: () => ok({ orphans: [] }),
     cleanupOrphans: () => ok({ cleaned: [] }),

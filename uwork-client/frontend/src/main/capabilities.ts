@@ -123,6 +123,90 @@ export function stageIntoCache(
   return staged;
 }
 
+/** 短 ID 铸造字符集（与内核 `_new_capability_id` 同锚 `^[a-z2-7]{12}$`）。 */
+const SHORT_ID_ALPHABET = "abcdefghijklmnopqrstuvwxyz234567";
+/** 凭证键名约束（§3.10；与内核/服务端生成面同锚）。 */
+const CREDENTIAL_KEY_PATTERN = /^[A-Z][A-Z0-9_]{0,63}$/;
+
+/** 生成 12 字符短 ID（每字节取低 5 位，32 整除 256 无模偏）。 */
+function newShortId(): string {
+  return Array.from(randomBytes(12), (byte) => SHORT_ID_ALPHABET[byte & 31]).join("");
+}
+
+interface ConnectorFormInput {
+  display_name: string;
+  mcp_type: "stdio" | "http";
+  command: string;
+  args: string[];
+  url: string;
+  env_keys: string[];
+}
+
+/** 连接器注册表单入参白名单校验（只认键名；凭证值与未知字段一律丢弃）。 */
+function parseConnectorForm(input: unknown): ConnectorFormInput | string {
+  const source = (typeof input === "object" && input !== null ? input : {}) as Record<string, unknown>;
+  if (source.kind !== "connector") return "注册参数非法";
+  const displayName = typeof source.display_name === "string" ? source.display_name.trim() : "";
+  if (displayName === "" || [...displayName].length > 100) return "展示名称须为 1~100 字符";
+  const mcpType = source.mcp_type;
+  if (mcpType !== "stdio" && mcpType !== "http") return "MCP 类型须为 stdio 或 http";
+  if (mcpType === "http") {
+    const url = typeof source.url === "string" ? source.url.trim() : "";
+    if (url === "" || url.length > 2048) return "请输入 http/https URL";
+    let parsed: URL;
+    try {
+      parsed = new URL(url);
+    } catch {
+      return "URL 非法";
+    }
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return "URL 须为 http/https";
+    const envKeys = source.env_keys;
+    if (envKeys !== undefined && (!Array.isArray(envKeys) || envKeys.length > 0)) {
+      return "http 连接器不支持环境变量凭证键";
+    }
+    return { display_name: displayName, mcp_type: "http", command: "", args: [], url, env_keys: [] };
+  }
+  const command = typeof source.command === "string" ? source.command.trim() : "";
+  if (command === "" || command.length > 512) return "请输入启动命令";
+  let args: string[] = [];
+  if (source.args !== undefined) {
+    if (!Array.isArray(source.args) || source.args.some((item) => typeof item !== "string")) {
+      return "参数须为字符串数组";
+    }
+    args = source.args as string[];
+    if (args.length > 64 || args.some((item) => item.length > 1024)) return "参数过多或过长";
+  }
+  let envKeys: string[] = [];
+  if (source.env_keys !== undefined) {
+    if (!Array.isArray(source.env_keys) || source.env_keys.some((item) => typeof item !== "string")) {
+      return "凭证键须为字符串数组";
+    }
+    envKeys = (source.env_keys as string[]).map((item) => item.trim()).filter((item) => item !== "");
+    if (envKeys.length > 32) return "凭证键过多";
+    const seen = new Set<string>();
+    for (const key of envKeys) {
+      if (!CREDENTIAL_KEY_PATTERN.test(key)) return `凭证键命名非法（须 ^[A-Z][A-Z0-9_]{0,63}$）：${key}`;
+      if (seen.has(key)) return `凭证键重复：${key}`;
+      seen.add(key);
+    }
+  }
+  return { display_name: displayName, mcp_type: "stdio", command, args, url: "", env_keys: envKeys };
+}
+
+/** 自定义能力落盘统一调用（import/form 同源；confirmed 门禁不可绕）。 */
+async function createCustomCapability(
+  kind: "plugin" | "skill" | "connector",
+  payload: Record<string, unknown>,
+  method: "import" | "form",
+  token: string,
+): Promise<IpcResult> {
+  return kernelTicketJson(
+    "/v1/capabilities/custom",
+    { kind, payload, origin: "custom", confirmed: true, method },
+    { "x-uwork-cloud-token": token },
+  );
+}
+
 export function registerCapabilitiesIpc(): void {
   // 市场列表（§3.17 GET /api/v1/capabilities?kind=；仅 published 能力与其版本）
   ipcMain.handle("capabilities:market", async (_e, kind: string): Promise<IpcResult> => {
@@ -353,11 +437,7 @@ export function registerCapabilitiesIpc(): void {
         payload.display_name = source.display_name;
       }
       try {
-        const result = await kernelTicketJson(
-          "/v1/capabilities/custom",
-          { kind, payload, origin: "custom", confirmed: true, method: "import" },
-          { "x-uwork-cloud-token": token },
-        );
+        const result = await createCustomCapability(kind, payload, "import", token);
         if (accountId !== null && activeAccountId() === accountId) {
           const ok = result.status >= 200 && result.status < 300;
           const capabilityId = typeof result.body.capability_id === "string"
@@ -378,6 +458,37 @@ export function registerCapabilitiesIpc(): void {
       } finally {
         releasePath(path.dirname(resolvedArchive));
       }
+    },
+  );
+
+  // 连接器手动注册（§3.12.1/§3.18 custom form）：渲染层只提交展示字段与凭证键名；
+  // 主进程生成短 ID 与 env_key_refs key_ref 映射（零凭证值），connector.json 由内核 _stage_form 生成
+  ipcMain.handle(
+    "capabilities:custom",
+    async (_e, input: unknown): Promise<IpcResult> => {
+      if (activeAccountId() === null) return { status: 401, body: { detail: "未登录" } };
+      const token = await currentBearerToken();
+      if (token === null) return { status: 401, body: { detail: "会话失效，请重新登录" } };
+      const form = parseConnectorForm(input);
+      if (typeof form === "string") return { status: 422, body: { detail: form } };
+      const capabilityId = newShortId();
+      const payload: Record<string, unknown> = {
+        capability_id: capabilityId,
+        display_name: form.display_name,
+        mcp_type: form.mcp_type,
+      };
+      if (form.mcp_type === "stdio") {
+        payload.command = form.command;
+        if (form.args.length > 0) payload.args = form.args;
+        if (form.env_keys.length > 0) {
+          payload.env_key_refs = Object.fromEntries(
+            form.env_keys.map((key) => [key, `uwork:connector:${capabilityId}:${key}`]),
+          );
+        }
+      } else {
+        payload.url = form.url;
+      }
+      return createCustomCapability("connector", payload, "form", token);
     },
   );
 

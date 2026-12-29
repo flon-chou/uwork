@@ -652,6 +652,23 @@
   margin-top: var(--uw-space-1);
 }
 
+/* —— 连接器手动注册表单（§3.12.1）：分段标题与等宽 JSON 输入 —— */
+.uw-form-section {
+  display: grid;
+  gap: var(--uw-space-1);
+  margin-bottom: var(--uw-space-3);
+}
+
+.uw-form-section-body {
+  margin-top: var(--uw-space-1);
+}
+
+.uw-mono-input.ant-input {
+  font-family: var(--uw-font-mono);
+  font-size: var(--uw-text-sm);
+  line-height: 1.6;
+}
+
 /* —— 能力导入弹窗（F 泳道；§3.12.1）：两步选择与逐项授权披露 —— */
 .uw-import-head {
   display: flex;

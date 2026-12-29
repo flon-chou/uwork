@@ -159,6 +159,16 @@ const api = {
       ipcRenderer.invoke("capabilities:importPreview", mode),
     import: (input: {archive_path: string; kind: string; display_name?: string}) =>
       ipcRenderer.invoke("capabilities:import", input),
+    // 连接器手动注册（§3.12.1 custom form；只传键名，值走钥匙串）
+    custom: (input: {
+      kind: "connector";
+      display_name: string;
+      mcp_type: "stdio" | "http";
+      command?: string;
+      args?: string[];
+      url?: string;
+      env_keys?: string[];
+    }) => ipcRenderer.invoke("capabilities:custom", input),
     uninstall: (capabilityId: string) =>
       ipcRenderer.invoke("capabilities:uninstall", capabilityId),
     orphans: () => ipcRenderer.invoke("capabilities:orphans"),

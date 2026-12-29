@@ -127,10 +127,19 @@ export function stageIntoCache(
 const SHORT_ID_ALPHABET = "abcdefghijklmnopqrstuvwxyz234567";
 /** 凭证键名约束（§3.10；与内核/服务端生成面同锚）。 */
 const CREDENTIAL_KEY_PATTERN = /^[A-Z][A-Z0-9_]{0,63}$/;
+/** 请求头名约束（RFC 7230 token；与内核 component_archive 提取面同锚）。 */
+const HEADER_NAME_PATTERN = /^[!#$%&'*+.^_`|~0-9A-Za-z-]{1,128}$/;
 
 /** 生成 12 字符短 ID（每字节取低 5 位，32 整除 256 无模偏）。 */
 function newShortId(): string {
   return Array.from(randomBytes(12), (byte) => SHORT_ID_ALPHABET[byte & 31]).join("");
+}
+
+/** 请求头名→credential_key（§3.10 `^[A-Z][A-Z0-9_]{0,63}$`；与内核同锚）。 */
+function credentialKeyOf(name: string): string {
+  let key = name.toUpperCase().replace(/[^A-Z0-9_]/g, "_");
+  if (!/^[A-Z]/.test(key)) key = `K_${key}`;
+  return key.slice(0, 64);
 }
 
 interface ConnectorFormInput {
@@ -140,6 +149,7 @@ interface ConnectorFormInput {
   args: string[];
   url: string;
   env_keys: string[];
+  header_keys: string[];
 }
 
 /** 连接器注册表单入参白名单校验（只认键名；凭证值与未知字段一律丢弃）。 */
@@ -164,7 +174,35 @@ function parseConnectorForm(input: unknown): ConnectorFormInput | string {
     if (envKeys !== undefined && (!Array.isArray(envKeys) || envKeys.length > 0)) {
       return "http 连接器不支持环境变量凭证键";
     }
-    return { display_name: displayName, mcp_type: "http", command: "", args: [], url, env_keys: [] };
+    let headerKeys: string[] = [];
+    if (source.header_keys !== undefined) {
+      if (!Array.isArray(source.header_keys)
+        || source.header_keys.some((item) => typeof item !== "string")) {
+        return "请求头凭证键须为字符串数组";
+      }
+      headerKeys = (source.header_keys as string[])
+        .map((item) => item.trim()).filter((item) => item !== "");
+      if (headerKeys.length > 32) return "请求头凭证键过多";
+      const seenNames = new Set<string>();
+      const seenKeys = new Set<string>();
+      for (const name of headerKeys) {
+        if (!HEADER_NAME_PATTERN.test(name)) return `请求头名非法：${name}`;
+        const normalized = name.toLowerCase(); // 请求头名大小写不敏感，重复会静默覆盖
+        if (seenNames.has(normalized)) return `请求头名重复：${name}`;
+        seenNames.add(normalized);
+        const key = credentialKeyOf(name);
+        if (seenKeys.has(key)) return `请求头凭证键冲突：${name}`;
+        seenKeys.add(key);
+      }
+    }
+    return {
+      display_name: displayName, mcp_type: "http", command: "", args: [], url,
+      env_keys: [], header_keys: headerKeys,
+    };
+  }
+  const headerKeys = source.header_keys;
+  if (headerKeys !== undefined && (!Array.isArray(headerKeys) || headerKeys.length > 0)) {
+    return "stdio 连接器不支持请求头凭证键";
   }
   const command = typeof source.command === "string" ? source.command.trim() : "";
   if (command === "" || command.length > 512) return "请输入启动命令";
@@ -190,7 +228,10 @@ function parseConnectorForm(input: unknown): ConnectorFormInput | string {
       seen.add(key);
     }
   }
-  return { display_name: displayName, mcp_type: "stdio", command, args, url: "", env_keys: envKeys };
+  return {
+    display_name: displayName, mcp_type: "stdio", command, args, url: "",
+    env_keys: envKeys, header_keys: [],
+  };
 }
 
 /** 自定义能力落盘统一调用（import/form 同源；confirmed 门禁不可绕）。 */
@@ -462,7 +503,8 @@ export function registerCapabilitiesIpc(): void {
   );
 
   // 连接器手动注册（§3.12.1/§3.18 custom form）：渲染层只提交展示字段与凭证键名；
-  // 主进程生成短 ID 与 env_key_refs key_ref 映射（零凭证值），connector.json 由内核 _stage_form 生成
+  // 主进程生成短 ID 与 env_key_refs/headers_key_refs key_ref 映射（零凭证值），
+  // connector.json 与 auth_type 推导由内核 _stage_form 单源生成
   ipcMain.handle(
     "capabilities:custom",
     async (_e, input: unknown): Promise<IpcResult> => {
@@ -487,6 +529,12 @@ export function registerCapabilitiesIpc(): void {
         }
       } else {
         payload.url = form.url;
+        if (form.header_keys.length > 0) {
+          payload.headers_key_refs = Object.fromEntries(
+            form.header_keys.map((name) => [
+              name, `uwork:connector:${capabilityId}:${credentialKeyOf(name)}`]),
+          );
+        }
       }
       return createCustomCapability("connector", payload, "form", token);
     },

@@ -1,5 +1,5 @@
 // 连接器手动 MCP 注册表单（§3.12.1 界面创建；§3.18 custom form）：
-// 表单/JSON 粘贴双模式——stdio 收命令/参数与凭证键名，http 收 URL；
+// 表单/JSON 粘贴双模式——stdio 收命令/参数与环境变量凭证键名，http 收 URL 与请求头凭证键名；
 // JSON 归一为内核 stdio/http 口径并丢弃 env/headers 值；凭证只收键名零值（值走钥匙串）。
 
 import { App as AntdApp } from "antd";
@@ -99,6 +99,36 @@ describe("连接器手动注册表单（ConnectorRegisterModal）", () => {
     });
   });
 
+  it("http 表单：请求头凭证键只收键名并提交", async () => {
+    renderModal();
+    await clickSegmented("http");
+    await userEvent.type(screen.getByLabelText("展示名称"), "远程解析");
+    await userEvent.type(screen.getByLabelText("服务 URL"), "https://parse.internal/mcp");
+    await userEvent.click(screen.getByRole("button", { name: /添加请求头凭证键/ }));
+    await userEvent.type(screen.getByLabelText("请求头凭证键 1"), "Authorization");
+    await userEvent.click(screen.getByRole("button", { name: /注\s*册/ }));
+    await waitFor(() => expect(custom).toHaveBeenCalledTimes(1));
+    expect(custom.mock.calls[0][0]).toEqual({
+      kind: "connector",
+      display_name: "远程解析",
+      mcp_type: "http",
+      url: "https://parse.internal/mcp",
+      header_keys: ["Authorization"],
+    });
+  });
+
+  it("http 表单：请求头名非法在前端校验拒绝", async () => {
+    renderModal();
+    await clickSegmented("http");
+    await userEvent.type(screen.getByLabelText("展示名称"), "远程解析");
+    await userEvent.type(screen.getByLabelText("服务 URL"), "https://parse.internal/mcp");
+    await userEvent.click(screen.getByRole("button", { name: /添加请求头凭证键/ }));
+    await userEvent.type(screen.getByLabelText("请求头凭证键 1"), "bad header");
+    await userEvent.click(screen.getByRole("button", { name: /注\s*册/ }));
+    expect(await screen.findByText(/请求头名非法/)).toBeInTheDocument();
+    expect(custom).not.toHaveBeenCalled();
+  });
+
   it("JSON 粘贴：mcpServers 归一 stdio、env 只取键名丢弃值、键名回填展示名", async () => {
     renderModal();
     await clickSegmented("JSON 粘贴");
@@ -121,13 +151,13 @@ describe("连接器手动注册表单（ConnectorRegisterModal）", () => {
     expect(JSON.stringify(input)).not.toContain("sk-top-secret");
   });
 
-  it("JSON 粘贴：url 归一 http、丢弃请求头凭证值并提示忽略", async () => {
+  it("JSON 粘贴：url 归一 http、请求头只取键名丢弃值", async () => {
     renderModal();
     await clickSegmented("JSON 粘贴");
     await userEvent.type(screen.getByLabelText("展示名称"), "远程解析");
     fireEvent.change(screen.getByLabelText("JSON 配置"), {
       target: {
-        value: '{"url":"https://parse.internal/mcp","headers":{"Authorization":"Bearer sk-remote-secret"}}',
+        value: '{"url":"https://parse.internal/mcp","headers":{"Authorization":"Bearer sk-remote-secret","X-Api-Key":"sk-second-secret"}}',
       },
     });
     await userEvent.click(screen.getByRole("button", { name: /注\s*册/ }));
@@ -138,9 +168,24 @@ describe("连接器手动注册表单（ConnectorRegisterModal）", () => {
       display_name: "远程解析",
       mcp_type: "http",
       url: "https://parse.internal/mcp",
+      header_keys: ["Authorization", "X-Api-Key"],
     });
     expect(JSON.stringify(input)).not.toContain("sk-remote-secret");
-    expect(await screen.findByText(/已忽略请求头凭证/)).toBeInTheDocument();
+    expect(JSON.stringify(input)).not.toContain("sk-second-secret");
+    expect(screen.queryByText(/已忽略请求头凭证/)).not.toBeInTheDocument();
+  });
+
+  it("JSON 切回表单：http 请求头键名回填表单", async () => {
+    renderModal();
+    await clickSegmented("JSON 粘贴");
+    fireEvent.change(screen.getByLabelText("JSON 配置"), {
+      target: {
+        value: '{"url":"https://parse.internal/mcp","headers":{"Authorization":"Bearer sk-remote-secret"}}',
+      },
+    });
+    await clickSegmented("表单填写");
+    expect(await screen.findByLabelText("请求头凭证键 1")).toHaveValue("Authorization");
+    expect(screen.getByLabelText("服务 URL")).toHaveValue("https://parse.internal/mcp");
   });
 
   it("JSON 非法不提交并给出原因", async () => {

@@ -1,9 +1,10 @@
 /**
  * 连接器手动 MCP 注册弹窗（§3.12.1 界面创建；§3.18 custom form）：
  * 表单填写 / JSON 粘贴双模式；transport 使用内核口径 stdio/http。
- * 只登记展示名、命令/参数或 URL 与环境变量凭证键名（key_ref 末段）；
+ * 只登记展示名、命令/参数或 URL 与凭证键名（stdio 环境变量 / http 请求头；key_ref 末段）；
  * 凭证值不收集、不落盘（授权时经我的能力页写入系统安全存储，永不回显）。
- * JSON 粘贴中的 env/headers 值一律丢弃；http 请求头凭证当前不在表单注册范围。
+ * JSON 粘贴中的 env/headers 值一律丢弃，只登记键名；http 认证方式由内核按
+ * Authorization 请求头键名推导（bearer 运行时自动补 Bearer 前缀）。
  */
 
 import { DeleteOutlined, PlusOutlined } from "@ant-design/icons";
@@ -13,6 +14,8 @@ import { registerConnector, type ConnectorRegisterInput } from "../../queries/ca
 
 const CREDENTIAL_KEY_PATTERN = /^[A-Z][A-Z0-9_]{0,63}$/;
 const CREDENTIAL_KEY_MESSAGE = "凭证键须匹配 ^[A-Z][A-Z0-9_]{0,63}$";
+/** 请求头名约束（RFC 7230 token；与主进程/内核提取面同锚）。 */
+const HEADER_NAME_PATTERN = /^[!#$%&'*+.^_`|~0-9A-Za-z-]{1,128}$/;
 
 /** JSON 粘贴解析结果（归一到内核 stdio/http 口径；env/headers 值不保留）。 */
 export interface ParsedConnectorJson {
@@ -21,6 +24,7 @@ export interface ParsedConnectorJson {
   args: string[];
   url?: string;
   env_keys: string[];
+  header_keys: string[];
   /** mcpServers 包裹格式的 server 键名（展示名留空时回填）。 */
   display_name?: string;
   warnings: string[];
@@ -69,9 +73,6 @@ export function parseConnectorJson(text: string): ParsedConnectorJson {
     const headerKeys = raw.headers === undefined
       ? []
       : Object.keys(requireObject(raw.headers, "headers"));
-    if (headerKeys.length > 0) {
-      warnings.push(`已忽略请求头凭证（当前注册表单仅支持 stdio 环境变量凭证）：${headerKeys.join("、")}`);
-    }
     const url = String(raw.url).trim();
     try {
       const target = new URL(url);
@@ -86,6 +87,7 @@ export function parseConnectorJson(text: string): ParsedConnectorJson {
       url,
       args: [],
       env_keys: [],
+      header_keys: headerKeys,
       ...(displayName !== undefined ? { display_name: displayName } : {}),
       warnings,
     };
@@ -104,6 +106,7 @@ export function parseConnectorJson(text: string): ParsedConnectorJson {
       command: String(raw.command).trim(),
       args,
       env_keys: envKeys,
+      header_keys: [],
       ...(displayName !== undefined ? { display_name: displayName } : {}),
       warnings,
     };
@@ -122,12 +125,25 @@ function normalizeEnvKeys(keys: string[]): string[] | string {
   return cleaned;
 }
 
+function normalizeHeaderKeys(keys: string[]): string[] | string {
+  const cleaned = keys.map((key) => key.trim()).filter((key) => key !== "");
+  const seen = new Set<string>();
+  for (const key of cleaned) {
+    if (!HEADER_NAME_PATTERN.test(key)) return `请求头名非法：${key}`;
+    const normalized = key.toLowerCase(); // 请求头名大小写不敏感，重复会静默覆盖
+    if (seen.has(normalized)) return `请求头名重复：${key}`;
+    seen.add(normalized);
+  }
+  return cleaned;
+}
+
 interface FormValues {
   display_name?: string;
   command?: string;
   args?: string;
   url?: string;
   env_keys?: string[];
+  header_keys?: string[];
   jsonConfig?: string;
 }
 
@@ -153,7 +169,7 @@ export default function ConnectorRegisterModal({
 
   const reset = () => {
     form.resetFields();
-    form.setFieldsValue({ env_keys: [] });
+    form.setFieldsValue({ env_keys: [], header_keys: [] });
     setInputMode("form");
     setTransport("stdio");
     setError(null);
@@ -198,10 +214,16 @@ export default function ConnectorRegisterModal({
       });
       return;
     }
+    const headerKeys = normalizeHeaderKeys(values.header_keys ?? []);
+    if (typeof headerKeys === "string") {
+      setError(headerKeys);
+      return;
+    }
     await submit({
       display_name: displayName,
       mcp_type: "http",
       url: values.url?.trim() ?? "",
+      ...(headerKeys.length > 0 ? { header_keys: headerKeys } : {}),
     });
   };
 
@@ -245,10 +267,16 @@ export default function ConnectorRegisterModal({
       });
       return;
     }
+    const headerKeys = normalizeHeaderKeys(parsed.header_keys);
+    if (typeof headerKeys === "string") {
+      setError(headerKeys);
+      return;
+    }
     await submit({
       display_name: displayName,
       mcp_type: "http",
       url: parsed.url ?? "",
+      ...(headerKeys.length > 0 ? { header_keys: headerKeys } : {}),
     });
   };
 
@@ -270,6 +298,7 @@ export default function ConnectorRegisterModal({
           ? { display_name: parsed.display_name }
           : {}),
         env_keys: parsed.env_keys,
+        header_keys: parsed.header_keys,
       });
       setInputMode("form");
     } catch (reason) {
@@ -290,8 +319,8 @@ export default function ConnectorRegisterModal({
   const switchTransport = (next: Transport) => {
     if (busy || next === transport) return;
     setTransport(next);
-    // 凭证键落点随 transport 变化：清空 stdio 残留的 env_keys
-    form.setFieldsValue({ env_keys: [] });
+    // 凭证键落点随 transport 变化：清空另一形态残留的键名
+    form.setFieldsValue({ env_keys: [], header_keys: [] });
   };
 
   return (
@@ -330,7 +359,7 @@ export default function ConnectorRegisterModal({
         layout="vertical"
         onFinish={submitForm}
         disabled={busy}
-        initialValues={{ env_keys: [] }}
+        initialValues={{ env_keys: [], header_keys: [] }}
       >
         <section className="uw-form-section">
           <Typography.Text type="secondary">录入方式</Typography.Text>
@@ -365,7 +394,7 @@ export default function ConnectorRegisterModal({
               aria-label="JSON 配置"
               rows={9}
               className="uw-mono-input"
-              placeholder={'例如：\n{"mcpServers":{"名称":{"command":"npx","args":["-y","pkg"],"env":{"API_KEY":"…"}}}}\n{"url":"https://mcp.example.com/mcp"}'}
+              placeholder={'例如：\n{"mcpServers":{"名称":{"command":"npx","args":["-y","pkg"],"env":{"API_KEY":"…"}}}}\n{"url":"https://mcp.example.com/mcp","headers":{"Authorization":"Bearer …"}}'}
             />
           </Form.Item>
         ) : (
@@ -448,30 +477,83 @@ export default function ConnectorRegisterModal({
                 </Form.Item>
               </>
             ) : (
-              <Form.Item
-                name="url"
-                label="服务 URL"
-                rules={[
-                  { required: true, whitespace: true, message: "请输入 http/https URL" },
-                  {
-                    validator: (_, value?: string) => {
-                      const raw = (value ?? "").trim();
-                      if (raw === "") return Promise.resolve();
-                      try {
-                        const parsed = new URL(raw);
-                        if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+              <>
+                <Form.Item
+                  name="url"
+                  label="服务 URL"
+                  rules={[
+                    { required: true, whitespace: true, message: "请输入 http/https URL" },
+                    {
+                      validator: (_, value?: string) => {
+                        const raw = (value ?? "").trim();
+                        if (raw === "") return Promise.resolve();
+                        try {
+                          const parsed = new URL(raw);
+                          if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+                            return Promise.reject(new Error("请输入 http/https URL"));
+                          }
+                          return Promise.resolve();
+                        } catch {
                           return Promise.reject(new Error("请输入 http/https URL"));
                         }
-                        return Promise.resolve();
-                      } catch {
-                        return Promise.reject(new Error("请输入 http/https URL"));
-                      }
+                      },
                     },
-                  },
-                ]}
-              >
-                <Input aria-label="服务 URL" placeholder="https://mcp.example.com/mcp" />
-              </Form.Item>
+                  ]}
+                >
+                  <Input aria-label="服务 URL" placeholder="https://mcp.example.com/mcp" />
+                </Form.Item>
+                <Form.Item
+                  className="uw-form-item-flush"
+                  label="请求头凭证键（只登记键名，值在我的能力页授权时写入系统安全存储）"
+                  extra="Authorization 键名按 Bearer 认证注入（值自动补 Bearer 前缀）；其余键名按自定义请求头注入。"
+                >
+                  <Form.List name="header_keys">
+                    {(fields, { add, remove }) => (
+                      <Flex vertical gap={token.marginXS}>
+                        {fields.map((field, index) => (
+                          <Flex key={field.key} gap={token.marginXS} align="center">
+                            <Form.Item
+                              className="uw-form-item-grow"
+                              name={field.name}
+                              rules={[{
+                                validator: (_, value?: string) => {
+                                  const key = (value ?? "").trim();
+                                  if (key !== "" && !HEADER_NAME_PATTERN.test(key)) {
+                                    return Promise.reject(new Error(`请求头名非法：${key}`));
+                                  }
+                                  return Promise.resolve();
+                                },
+                              }]}
+                            >
+                              <Input
+                                aria-label={`请求头凭证键 ${index + 1}`}
+                                placeholder="请求头名（如 Authorization）"
+                              />
+                            </Form.Item>
+                            <Button
+                              type="text"
+                              size="small"
+                              icon={<DeleteOutlined aria-hidden />}
+                              aria-label={`删除请求头凭证键 ${index + 1}`}
+                              onClick={() => remove(field.name)}
+                            />
+                          </Flex>
+                        ))}
+                        <div>
+                          <Button
+                            type="text"
+                            size="small"
+                            icon={<PlusOutlined aria-hidden />}
+                            onClick={() => add("")}
+                          >
+                            添加请求头凭证键
+                          </Button>
+                        </div>
+                      </Flex>
+                    )}
+                  </Form.List>
+                </Form.Item>
+              </>
             )}
           </>
         )}

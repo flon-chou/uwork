@@ -755,6 +755,21 @@
   font-weight: 600;
 }
 
+.uw-detail-hooks-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--uw-space-2);
+}
+.uw-detail-hooks-event {
+  margin: 0;
+  color: var(--uw-market-text-secondary);
+  font-size: var(--uw-market-desc-size);
+  font-weight: 600;
+}
+.uw-detail-hooks-group code {
+  word-break: break-all;
+}
+
 .uw-detail-summary {
   margin: 0;
   color: var(--uw-market-text-secondary);

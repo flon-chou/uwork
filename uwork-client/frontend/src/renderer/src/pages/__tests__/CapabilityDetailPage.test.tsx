@@ -12,11 +12,13 @@ import CapabilityDetailPage from "../CapabilityDetailPage";
 const install = vi.fn();
 const setEnabled = vi.fn();
 const detail = vi.fn();
+const hooksPluginBody = vi.fn();
 
 interface StubOptions {
   marketItems?: Record<string, unknown>[];
   installedRows?: Record<string, unknown>[];
   detailBody?: Record<string, unknown>;
+  hooksBody?: Record<string, unknown>;
 }
 
 function stubBridge(options: StubOptions): void {
@@ -32,6 +34,9 @@ function stubBridge(options: StubOptions): void {
       install,
       detail,
       setEnabled,
+      hooksPluginBody: hooksPluginBody.mockResolvedValue({
+        status: 200, body: options.hooksBody ?? { events: [], skipped: [] },
+      }),
       uninstall: vi.fn(async () => ({ status: 200, body: {} })),
       iconDataUrl: vi.fn(async () => null),
       secrets: {
@@ -78,6 +83,7 @@ beforeEach(() => {
   install.mockReset();
   setEnabled.mockReset();
   detail.mockReset();
+  hooksPluginBody.mockReset();
 });
 
 afterEach(() => {
@@ -254,5 +260,55 @@ describe("能力详情整页", () => {
     renderDetail("skill", "skillsaaaaa2");
     expect(await screen.findByText(/这是技能说明/)).toBeInTheDocument();
     expect(detail).toHaveBeenCalledWith("skillsaaaaa2");
+  });
+
+  it("插件含 hooks 时渲染只读正文预览", async () => {
+    detail.mockResolvedValue({
+      status: 200,
+      body: {
+        capability_id: "pluginaaaa22", kind: "plugin", version: "1.0.0", origin: "custom",
+        installed_at: "2026-12-04T10:00:00Z", display_name: "演示插件", summary: "",
+        content: { filename: "plugin.json", text: "{}", truncated: false },
+        credential_keys: [], components: [],
+      },
+    });
+    stubBridge({
+      installedRows: [{
+        capability_id: "pluginaaaa22", kind: "plugin", version: "1.0.0", origin: "custom",
+        status: "installed", directory: "/tmp/pluginaaaa22", enabled: true,
+      }],
+      hooksBody: {
+        events: [{ event: "PreToolUse", handlers: [
+          { command: "./hooks/check", args: ["--a"], extensions: {} },
+        ] }],
+        skipped: [],
+      },
+    });
+    renderDetail("plugin", "pluginaaaa22");
+    expect(await screen.findByRole("heading", { name: "Hooks" })).toBeInTheDocument();
+    expect(screen.getByText(/\.\/hooks\/check/)).toBeInTheDocument();
+    expect(hooksPluginBody).toHaveBeenCalledWith("pluginaaaa22");
+  });
+
+  it("插件无 hooks 时不渲染预览块", async () => {
+    detail.mockResolvedValue({
+      status: 200,
+      body: {
+        capability_id: "pluginaaaa22", kind: "plugin", version: "1.0.0", origin: "custom",
+        installed_at: "2026-12-04T10:00:00Z", display_name: "演示插件", summary: "",
+        content: { filename: "plugin.json", text: "{}", truncated: false },
+        credential_keys: [], components: [],
+      },
+    });
+    stubBridge({
+      installedRows: [{
+        capability_id: "pluginaaaa22", kind: "plugin", version: "1.0.0", origin: "custom",
+        status: "installed", directory: "/tmp/pluginaaaa22", enabled: true,
+      }],
+      hooksBody: { events: [], skipped: [] },
+    });
+    renderDetail("plugin", "pluginaaaa22");
+    await screen.findByText("该插件未声明组件。");
+    expect(screen.queryByRole("heading", { name: "Hooks" })).toBeNull();
   });
 });

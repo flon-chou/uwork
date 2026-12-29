@@ -4,8 +4,7 @@
 仅当请求头带本密钥才放行（签发方只有内核自有
 ``PATCH /v1/chat/{session_id}/permission-mode`` 路由，经 ``OfficialClient``
 同进程 ASGI 调用时附加）。外部 HTTP 入口拿不到进程内存值，伪造不可行；
-``/schedule`` 无人值守入口任何情况下不放行（``space_policy`` 过滤器强校验，
-与密钥无关）。
+官方 ``/schedule`` 面由装配层统一 404（§10.1），不经本密钥通道。
 """
 
 from __future__ import annotations

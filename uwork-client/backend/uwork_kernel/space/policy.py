@@ -5,8 +5,9 @@
   读黑名单预置（source="space_policy"，每轮重建）；AGENTS.md 存在时经官方
   ``on_system_prompt`` 钩子附加系统提示，且写/编辑/Bash 触及约定文件硬拒。
 - ``PermissionModeWhitelistFilter``：ASGI 过滤器（§8.5 L4），接口层拦截
-  ``permission_mode=bypass``（403）；``/schedule`` 入口无豁免，``/sessions/``
-  仅放行携进程内密钥的内核自有权限模式路由调用（2026-12-01 整改轮修订）。
+  ``permission_mode=bypass``（403）；``/sessions/`` 仅放行携进程内密钥的内核自有
+  权限模式路由调用（2026-12-01 整改轮修订）。官方 ``/schedule`` 已由装配层统一 404
+  （§10.1），过滤器对它的 bypass 拦截保留为第二道防线。
 - 读黑名单预置语义唯一处=软件设计 §8.5（默认值与 CI 比对一致）：硬 deny
   敏感路径＋数据根派生禁区（能力目录两级、记忆根）＋Bash 子串；``*.pem``
   正文访问硬拒、Glob 名称搜索 ask（保留用户确认语义）。清单常量单源迁移至
@@ -252,6 +253,9 @@ class PermissionModeWhitelistFilter:
     bypass，唯一放行条件＝请求头携进程内密钥（``permission_gate`` 单例，
     只有内核自有 permission-mode 路由经 ``OfficialClient`` 签发）。非 bypass
     请求与 JSON 解析失败的体原样透传（交由后续校验层处理）。
+
+    2026-12-30：官方 ``/schedule`` 由装配层 ``ScheduleSurfaceBlocker`` 统一 404（§10.1），
+    正常请求到不了本过滤器；``/schedule`` 分支保留为第二道防线，行为不变。
     """
 
     _METHODS = frozenset({"PATCH", "POST", "PUT"})

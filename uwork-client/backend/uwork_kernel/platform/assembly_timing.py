@@ -71,6 +71,26 @@ def consume_segments(session_id: str) -> dict[str, Any] | None:
     return {"segments": segments, "total_ms": total_ms}
 
 
+SCHEDULE_TOOL_GROUP = "schedule_tools"
+
+
+def drop_official_schedule_tools(toolkit: Any) -> None:
+    """移除官方 schedule_tools 工具组（§10.1：定时任务不经官方调度工具创建）。
+
+    就地改写 tool_groups：官方元工具 ResetTools 持同一列表引用并按它动态生成入参，
+    重新绑定会让该组继续出现在元工具入参里。形状不符即抛错，避免静默放行官方调度工具。
+    """
+    if toolkit is None:
+        return
+    groups = getattr(toolkit, "tool_groups", None)
+    if not isinstance(groups, list):
+        raise RuntimeError("官方 Toolkit 形状变化：无法过滤 schedule_tools 工具组")
+    groups[:] = [
+        group for group in groups
+        if getattr(group, "name", None) != SCHEDULE_TOOL_GROUP
+    ]
+
+
 class TracedAgent(Agent):
     """默认 Agent 的同构子类：记录官方步骤 5 边界，并挂内核环境事实注入。"""
 
@@ -79,5 +99,7 @@ class TracedAgent(Agent):
         # 官方 ChatService 每轮构造 Agent 且不传 injection_config；此处是唯一接缝，
         # 主 Agent 与子 Agent 同一路径，故环境事实不会漏到子 Agent。
         kwargs["injection_config"] = build_injection_config()
+        # 官方 toolkit 以关键字传入；位置形态（Agent 第 4 参）同样过滤
+        drop_official_schedule_tools(kwargs.get("toolkit", args[3] if len(args) > 3 else None))
         super().__init__(*args, **kwargs)
         mark_assembly("s5_end")

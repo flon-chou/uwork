@@ -40,6 +40,7 @@ from uwork_kernel.assembly.workspace_instance import (
     build_workspace_manager,
 )
 from uwork_kernel.attachment.policy import build_attachment_assembly
+from uwork_kernel.automation.surface import ScheduleSurfaceBlocker
 from uwork_kernel.capability.assembly import AssemblyInput, RuntimeAssembly
 from uwork_kernel.capability.cli_runtime import CliRuntime
 from uwork_kernel.capability.hooks_middleware import build_hooks_middleware_factory
@@ -352,6 +353,8 @@ def build_app(
         knowledge_chunkers=kb_runtime.chunkers if kb_runtime else None,
         blob_store=kb_runtime.blob_store if kb_runtime else None,
         enable_index_worker=kb_runtime is not None,
+        # 官方计时器不承载定时任务（§10.1）：调度层自持，官方作业不注册、不 reconcile
+        enable_scheduler=False,
         extra_credentials=[
             GatewayCredential,
             ByokGatewayCredential,
@@ -479,6 +482,7 @@ def build_app(
             kb_jobs_provider=build_kb_jobs_provider(kb_runtime),
             cli_runtime=cli_runtime, cli_secret_store=cli_secret_store)
     app.add_middleware(LocalDataQuiesceMiddleware)
+    app.add_middleware(ScheduleSurfaceBlocker)
     app.add_middleware(observability.TraceIdMiddleware)
     observability.install_http_exception_handler(app)
     observability.install_lifespan_exception_handler(app)

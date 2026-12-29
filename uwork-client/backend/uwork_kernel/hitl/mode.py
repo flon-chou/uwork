@@ -6,7 +6,8 @@ UI 三档映射官方会话级 ``permission_mode``：每次询问=default、
 
 放行链路（唯一）：本服务 → ``OfficialClient.update_session_permission``
 （携 ``permission_gate`` 进程内密钥头）→ 官方 ``PATCH /sessions/{id}``；
-ASGI 过滤器对无密钥的官方直连 bypass 请求 403，``/schedule`` 无豁免。
+ASGI 过滤器对无密钥的官方直连 bypass 请求 403；官方 ``/schedule`` 面已由装配层
+统一 404（§10.1），不经本链路。
 会话须有 owner 绑定（``SPACE_SESSION_UNBOUND`` 409）；官方 409＝轮次运行中，
 映射为 conflict（「轮次结束后可切换」）。
 """

@@ -270,8 +270,9 @@ def test_bundled_plugin_creator_asset_loadable() -> None:
     from agentscope.skill import LocalSkillLoader
 
     sources = builtin_skill_sources()
-    assert [source.name for source in sources] == ["plugin-creator"]
-    source = sources[0]
+    assert [source.name for source in sources] == [
+        "automation-creator", "plugin-creator"]
+    source = next(item for item in sources if item.name == "plugin-creator")
     text = (source.directory / "SKILL.md").read_text(encoding="utf-8")
     assert text.startswith("---\n")
     front = yaml.safe_load(text[3:text.find("\n---", 3)])
@@ -296,7 +297,8 @@ def test_plugin_creator_skill_viewer_exposes_full_text() -> None:
     from agentscope.skill import LocalSkillLoader
     from agentscope.tool import Toolkit
 
-    source = builtin_skill_sources()[0]
+    source = next(
+        item for item in builtin_skill_sources() if item.name == "plugin-creator")
     skill = asyncio.run(LocalSkillLoader(str(source.directory)).list_skills())[0]
     toolkit = Toolkit(skills_or_loaders=[skill])
 

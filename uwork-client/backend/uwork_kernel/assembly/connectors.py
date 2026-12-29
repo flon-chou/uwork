@@ -22,6 +22,7 @@ def build_connector_wiring(
     account_id: str,
     attachment_tools: Any,
     workspace_id_of: Callable[[str, str, str], Awaitable[str | None]],
+    automation_tool: Callable[[str], Any] | None = None,
 ) -> tuple[ConnectorPreheat, Any, Any]:
     """返回预热器、轮内降级中间件工厂与带步骤 3 打点的工具工厂。"""
 
@@ -47,10 +48,14 @@ def build_connector_wiring(
             mark_assembly("tools", session_id)
             # 官方公开 AskUser 全量装配（官方 inbox 唤醒的委派 worker 也可见）；
             # WebFetch 为只读内置工具，与官方内置工具同级恒装配（§8.16.5）
-            return [
+            tools = [
                 *await base_tools(user_id, agent_id, session_id),
                 AskUser(),
                 WebFetchTool(),
             ]
+            if automation_tool is not None:
+                # 定时任务创建入口唯一（§10.12）：官方 schedule_tools 不进工具面
+                tools.append(automation_tool(session_id))
+            return tools
 
     return preheat, round_factory, traced_tools

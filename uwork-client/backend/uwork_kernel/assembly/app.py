@@ -43,6 +43,7 @@ from uwork_kernel.attachment.policy import build_attachment_assembly
 from uwork_kernel.automation.api import build_automation_router
 from uwork_kernel.automation.service import AutomationService
 from uwork_kernel.automation.surface import ScheduleSurfaceBlocker
+from uwork_kernel.automation.tool import session_tool_factory
 from uwork_kernel.capability.assembly import AssemblyInput, RuntimeAssembly
 from uwork_kernel.capability.cli_runtime import CliRuntime
 from uwork_kernel.capability.hooks_middleware import build_hooks_middleware_factory
@@ -159,6 +160,7 @@ def build_app(
     # 目录下发 thinking_levels 的内存索引：/v1/models 刷新时更新，偏好中间件按模型解析档位表
     level_catalog = ModelLevelCatalog()
     pending_store: PendingReplyStore | None = None
+    automation_service: AutomationService | None = None
     coordinator: RoundCloseCoordinator | None = None
     resolver: RoundContextResolver | None = None
     aux_round: AuxiliaryRoundService | None = None
@@ -169,6 +171,7 @@ def build_app(
         pending_store = PendingReplyStore(account_dir / "platform.db")
         resolver = RoundContextResolver(spaces_manager.workspace_space_status)
         platform_db = account_dir / "platform.db"
+        automation_service = AutomationService(account_dir, spaces_manager.space_owner)
         status_notifier = TerminalStatusNotifier()
 
         def _on_terminal() -> None:
@@ -306,6 +309,8 @@ def build_app(
     connector_preheat: Any = None
     if account_id is not None and connectors is not None and pending_store is not None:
         assert attachment_assembly is not None
+        assert automation_service is not None
+        assert spaces_manager is not None
         connector_preheat, connector_round_factory, traced_tools = build_connector_wiring(
             connectors=connectors,
             pending=pending_store,
@@ -314,6 +319,11 @@ def build_app(
             account_id=account_id,
             attachment_tools=attachment_assembly.tools,
             workspace_id_of=workspace_id_of,
+            automation_tool=session_tool_factory(
+                automation_service,
+                platform_db,
+                space_name_of=lambda space_id: spaces_manager.get_space(space_id).name,
+            ),
         )
         agent_middlewares = build_agent_middlewares_factory(AgentMiddlewareDeps(
             round_timing_factory=build_round_timing_factory(pending_store, message_bus),
@@ -473,11 +483,8 @@ def build_app(
         assert kb_runtime is not None
         app.include_router(build_kb_router(kb_runtime.service))
         app.include_router(build_kb_bindings_router(kb_runtime.service))
-        assert spaces_manager is not None
-        app.include_router(
-            build_automation_router(
-                AutomationService(account_dir, spaces_manager.space_owner))
-        )
+        assert automation_service is not None
+        app.include_router(build_automation_router(automation_service))
         app.include_router(build_model_defaults_router(server_url, auth_state=auth_state))
         assert assembly_input is not None
         register_capability_routers(

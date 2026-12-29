@@ -213,7 +213,8 @@ async def test_policy_outside_skill_is_not_effective(env: SimpleNamespace) -> No
 async def test_without_installed_skills_policy_is_not_read(env: SimpleNamespace) -> None:
     store = _store(env, {"organization": {"status": "active"}})
     entries = await store.entries()
-    assert [e.skill.name for e in entries] == ["plugin-creator"]
+    assert sorted(e.skill.name for e in entries) == [
+        "automation-creator", "plugin-creator"]
     assert env.calls == []
 
 
@@ -278,11 +279,12 @@ async def test_workspace_lists_effective_set_and_ignores_legacy_seed(
     workspace = await manager.get_workspace(ACCOUNT, "agent1", "session1")
     try:
         assert sorted(s.name for s in await workspace.list_skills(
-            agent_id="agent1")) == ["plugin-creator", "skill-a"]
+            agent_id="agent1")) == ["automation-creator", "plugin-creator", "skill-a"]
         assert sorted(s.name for s in await workspace.list_skills(
-            agent_id="never-seen")) == ["plugin-creator", "skill-a"]
+            agent_id="never-seen")) == [
+            "automation-creator", "plugin-creator", "skill-a"]
         assert sorted(s.name for s in await workspace.list_skills()) == [
-            "plugin-creator", "skill-a"]
+            "automation-creator", "plugin-creator", "skill-a"]
         # 覆写是隔离的承重点：官方实现仍会从旧种子复活
         assert [s.name for s in await LocalWorkspace.list_skills(
             workspace, agent_id="never-seen")] == ["legacy"]
@@ -303,8 +305,8 @@ async def test_workspace_hides_disabled_then_uninstalled_skill_for_unseen_agent(
         assert await workspace.list_skills(agent_id="agent1")
         env.state.set_enabled(SKILL_A, False)
         env.installer.uninstall(SKILL_A)
-        assert [s.name for s in await workspace.list_skills(
-            agent_id="never-seen")] == ["plugin-creator"]
+        assert sorted(s.name for s in await workspace.list_skills(
+            agent_id="never-seen")) == ["automation-creator", "plugin-creator"]
     finally:
         await manager.close_all()
 

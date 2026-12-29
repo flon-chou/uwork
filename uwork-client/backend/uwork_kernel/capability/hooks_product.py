@@ -104,8 +104,6 @@ class ProductHooks:
             reason = "；".join(aggregate.reasons) or "hooks 拒绝本次请求"
             raise HooksDeniedError(reason)
         if aggregate.failed:
-            if aggregate.unavailable:
-                raise HooksDeniedError("本平台 hooks 不可用（沙箱不可用），已拒绝本次请求")
             raise HooksDeniedError("hooks 执行失败，已按 fail-closed 拒绝本次请求")
         return list(aggregate.contexts)
 

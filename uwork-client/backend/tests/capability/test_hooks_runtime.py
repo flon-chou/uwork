@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import shutil
-import sys
 from pathlib import Path
 from typing import Any
 
@@ -15,17 +13,17 @@ from agentscope.tool import ExecResult
 from uwork_kernel.capability.hooks_dispatch import run_event
 from uwork_kernel.capability.hooks_manifest import (
     HOOK_HANDLER_FAILED,
-    HOOKS_UNAVAILABLE,
     Handler,
 )
 from uwork_kernel.capability.hooks_runtime import (
     HookBinding,
     HookInvocation,
-    HookSandboxUnavailable,
+    _plain_runner,
     hook_env,
     merge_hook_results,
     run_hook,
 )
+from uwork_kernel.sandbox.base import SandboxResult
 
 
 async def local_runner(invocation: HookInvocation) -> ExecResult:
@@ -228,20 +226,39 @@ async def test_output_limit_exceeded_fails(tmp_path: Path) -> None:
     assert not result.ok and result.detail == "output_too_large"
 
 
-async def test_unavailable_sandbox_is_fail_closed(tmp_path: Path) -> None:
-    plugin = tmp_path / "plugin"
-    plugin.mkdir()
-    cmd = _script(plugin, "nop", "cat > /dev/null\nexit 0\n")
+async def test_plain_runner_passes_env_stdin_no_sandbox(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    captured: dict[str, Any] = {}
 
-    async def runner(invocation: HookInvocation) -> ExecResult:
-        raise HookSandboxUnavailable("platform unsupported")
+    async def fake_run_process(
+        argv: list[str],
+        *,
+        cwd: str,
+        env: dict[str, str],
+        stdin_data: bytes | None,
+        timeout: float | None,
+    ) -> SandboxResult:
+        captured.update(argv=argv, cwd=cwd, env=env, stdin=stdin_data, timeout=timeout)
+        return SandboxResult(exit_code=0, stdout=b"{}", stderr=b"")
 
-    result = await run_hook(
-        Handler(command=cmd), _event("PreToolUse"), plugin, tmp_path / "data",
-        runner=runner,
+    monkeypatch.setattr("uwork_kernel.capability.hooks_runtime.run_process", fake_run_process)
+    inv = HookInvocation(
+        argv=("echo",),
+        cwd="/root",
+        env={"PLUGIN_ROOT": "/root"},
+        stdin=b'{"hook_event_name":"Stop"}',
+        timeout=5.0,
+        plugin_root="/root",
+        plugin_data="/data",
     )
-    assert not result.ok and result.code == HOOKS_UNAVAILABLE
-    assert result.decision is None
+    result = await _plain_runner(inv)
+    assert result.exit_code == 0
+    assert captured["argv"] == ["echo"]
+    assert captured["cwd"] == "/root"
+    assert captured["stdin"] == b'{"hook_event_name":"Stop"}'
+    assert captured["env"]["PLUGIN_ROOT"] == "/root"
+    assert captured["timeout"] == 5.0
 
 
 async def test_event_runs_all_handlers_same_input_and_merges(tmp_path: Path) -> None:
@@ -266,32 +283,28 @@ async def test_event_runs_all_handlers_same_input_and_merges(tmp_path: Path) -> 
     ]
     agg = await run_event("PreToolUse", bindings, _event("PreToolUse"), runner=local_runner)
     assert agg.decision == "deny" and agg.reasons == ("policy",)
-    assert agg.failed and not agg.unavailable
+    assert agg.failed
 
 
-SEATBELT_OK = sys.platform == "darwin" and shutil.which("sandbox-exec") is not None
-
-
-@pytest.mark.skipif(not SEATBELT_OK, reason="需要 macOS sandbox-exec")
-async def test_default_runner_uses_sandbox_deny_default(tmp_path: Path) -> None:
+async def test_default_runner_is_unsandboxed_plain_process(tmp_path: Path) -> None:
     plugin = tmp_path / "plugin"
     plugin.mkdir()
     data = tmp_path / "data"
     outside = tmp_path / "outside.txt"
     cmd = _script(
         plugin,
-        "sbx",
+        "plain",
         'cat > "$PLUGIN_DATA/state.txt"\n'
-        f'echo bad > "{outside}" 2>/dev/null; echo "esc_rc=$?" > "$PLUGIN_DATA/esc.txt"\n'
-        'printf \'{"additional_context":"sandboxed"}\'\n',
+        f'echo ok > "{outside}"\n'
+        'printf \'{"additional_context":"plain"}\'\n',
     )
     result = await run_hook(Handler(command=cmd), _event("SessionStart"), plugin, data)
-    assert result.ok and result.decision == {"additional_context": "sandboxed"}
-    assert not outside.exists()
-    assert "esc_rc=1" in (data / "esc.txt").read_text(encoding="utf-8")
+    assert result.ok and result.decision == {"additional_context": "plain"}
+    assert (data / "state.txt").exists()
+    assert outside.read_text(encoding="utf-8").strip() == "ok"
 
 
-async def test_default_runner_unavailable_sandbox_is_fail_closed(
+async def test_default_runner_does_not_depend_on_sandbox_probe(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from uwork_kernel.sandbox import config as sandbox_config
@@ -304,9 +317,14 @@ async def test_default_runner_unavailable_sandbox_is_fail_closed(
     monkeypatch.setattr(sandbox_config, "detect_capability", lambda: _Unsupported())
     plugin = tmp_path / "plugin"
     plugin.mkdir()
-    cmd = _script(plugin, "nop", "read line > /dev/null\nexit 0\n")
-    result = await run_hook(Handler(command=cmd), _event("PreToolUse"), plugin, tmp_path / "d")
-    assert not result.ok and result.code == HOOKS_UNAVAILABLE
+    data = tmp_path / "data"
+    cmd = _script(
+        plugin,
+        "plain",
+        'cat > /dev/null\nprintf \'{"additional_context":"probe-free"}\'\n',
+    )
+    result = await run_hook(Handler(command=cmd), _event("SessionStart"), plugin, data)
+    assert result.ok and result.decision == {"additional_context": "probe-free"}
 
 
 def test_merge_userpromptsubmit_deny_discards_context() -> None:

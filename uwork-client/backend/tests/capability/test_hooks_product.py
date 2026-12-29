@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import json
-import shutil
-import sys
 from pathlib import Path
 from typing import Any
 
@@ -24,7 +22,6 @@ from uwork_kernel.platform.db import init_databases
 
 PLUGIN_ID = "aaaaaaaaaaaa"
 ACCOUNT = "qz4m2xk7ab3c"
-SEATBELT_OK = sys.platform == "darwin" and shutil.which("sandbox-exec") is not None
 CMID = "55555555-5555-4555-8555-555555555555"
 CMID2 = "66666666-6666-4666-8666-666666666666"
 
@@ -151,7 +148,6 @@ def _command(
     )
 
 
-@pytest.mark.skipif(not SEATBELT_OK, reason="需要 macOS sandbox-exec")
 async def test_session_start_returns_context(tmp_path: Path) -> None:
     assembly, _ = _setup(
         tmp_path,
@@ -164,7 +160,6 @@ async def test_session_start_returns_context(tmp_path: Path) -> None:
     assert await hooks.user_prompt_submit("session-1", "hi") == []
 
 
-@pytest.mark.skipif(not SEATBELT_OK, reason="需要 macOS sandbox-exec")
 async def test_user_prompt_submit_deny_blocks_request_in_send(tmp_path: Path) -> None:
     assembly, _ = _setup(
         tmp_path,
@@ -192,7 +187,6 @@ async def test_user_prompt_submit_deny_blocks_request_in_send(tmp_path: Path) ->
     assert http.detail["code"] == HOOKS_REQUEST_DENIED  # type: ignore[index]
 
 
-@pytest.mark.skipif(not SEATBELT_OK, reason="需要 macOS sandbox-exec")
 async def test_user_prompt_submit_context_flows_to_message_metadata(tmp_path: Path) -> None:
     assembly, _ = _setup(
         tmp_path,
@@ -219,7 +213,6 @@ async def test_user_prompt_submit_context_flows_to_message_metadata(tmp_path: Pa
     assert message["metadata"]["hook_context"] == ["a", "b"]
 
 
-@pytest.mark.skipif(not SEATBELT_OK, reason="需要 macOS sandbox-exec")
 async def test_session_start_runs_once_for_new_session(tmp_path: Path) -> None:
     assembly, data_root = _setup(
         tmp_path,
@@ -246,28 +239,3 @@ async def test_session_start_runs_once_for_new_session(tmp_path: Path) -> None:
     assert "hook_context" not in official.messages[1]["metadata"]
     assert len(log.read_text(encoding="utf-8").splitlines()) == 1
 
-
-async def test_unavailable_sandbox_blocks_prompt_and_discloses(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    assembly, _ = _setup(
-        tmp_path,
-        {"session": SESSION_CTX, "prompt": PROMPT_CTX},
-        {
-            "SessionStart": [{"command": "./hooks/session"}],
-            "UserPromptSubmit": [{"command": "./hooks/prompt"}],
-        },
-    )
-    from uwork_kernel.sandbox import config as sandbox_config
-
-    class _Unsupported:
-        supported = False
-        mode = sandbox_config.SandboxMode.UNAVAILABLE
-        reason = "unsupported_platform"
-
-    monkeypatch.setattr(sandbox_config, "detect_capability", lambda: _Unsupported())
-    hooks = ProductHooks.from_assembly(assembly, db_path=assembly.account_dir / "platform.db")
-    assert await hooks.session_start("session-1") == []
-    with pytest.raises(HooksDeniedError) as excinfo:
-        await hooks.user_prompt_submit("session-1", "hi")
-    assert "本平台 hooks 不可用" in excinfo.value.message

@@ -20,9 +20,9 @@ from uwork_kernel.hitl.rules import (
     _ASK_USER_TOOL,
     CHAT_PERMISSION_CONFLICT,
     HitlResumeResult,
-    _ask_user_calls_of,
     _assistant_message_of,
     _conflict,
+    _reply_parked_status,
 )
 
 
@@ -65,20 +65,30 @@ async def read_ask_snapshot(
     status_of: Callable[[], Awaitable[str]],
     history_of: Callable[[], Awaitable[list[dict[str, Any]]]],
 ) -> tuple[str, dict[str, Any] | None]:
-    """读 AskUser 官方快照；running 且快照已见 parked AskUser 时有界重读等租约释放。
+    """读 AskUser 产品派生停放快照（§8.14 reply 派生单源与租约重读）。
 
-    官方状态以 run 租约优先：租约持有期间恒返 running，持久快照可能已停在
-    submitted AskUser（§8.14 租约重读登记）。立即分类会把抢答判成 permission_conflict。
+    官方 status 仅作租约计时：租约持有期间恒返 running（持久快照可能已停在
+    submitted AskUser）；记忆命中在 context 尾部追加 assistant(name=memory)
+    又使官方 derive_parked_status 只看尾消息误返 idle。停放态一律由 reply
+    消息内容派生（_reply_parked_status）。running 时有界重读等租约释放，也等
+    parked 调用持久化（卡片 SSE 可能先于历史）；awaiting_external_result 而
+    reply 尚未见 parked 同样待持久化；上界耗尽仍 running 保留租约信号。
     """
     status = await status_of()
     reply_message = _assistant_message_of(await history_of(), reply_id)
     for _ in range(LEASE_REREAD_ATTEMPTS):
-        if status != "running" or not _ask_user_calls_of(reply_message):
+        awaiting_persist = (
+            status == "awaiting_external_result"
+            and _reply_parked_status(reply_message) == "idle"
+        )
+        if status != "running" and not awaiting_persist:
             break
         await asyncio.sleep(LEASE_REREAD_DELAY_SECONDS)
         status = await status_of()
         reply_message = _assistant_message_of(await history_of(), reply_id)
-    return status, reply_message
+    if status == "running":
+        return status, reply_message
+    return _reply_parked_status(reply_message), reply_message
 
 
 def _validate_ask_snapshot(

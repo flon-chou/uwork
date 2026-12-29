@@ -185,6 +185,30 @@ def _ask_user_calls_of(message: dict[str, Any] | None) -> dict[str, dict[str, An
     }
 
 
+def _reply_parked_status(reply_message: dict[str, Any] | None) -> str:
+    """从 reply 消息内容派生停放态（官方 derive_parked_status 的 reply 级镜像）。
+
+    官方按会话 context 尾消息判定；ReMe 记忆命中会在尾部追加
+    assistant(name=memory) 使官方误返 idle。按 reply_id 定位的助手消息不受尾部
+    污染；ASKING 优先于 SUBMITTED（同官方：权限阻塞主导）。
+    """
+    if reply_message is None:
+        return "idle"
+    blocks = reply_message.get("content")
+    if not isinstance(blocks, list):
+        return "idle"
+    states = {
+        str(block.get("state"))
+        for block in blocks
+        if isinstance(block, dict) and block.get("type") == "tool_call"
+    }
+    if "asking" in states:
+        return "awaiting_permission"
+    if "submitted" in states:
+        return "awaiting_external_result"
+    return "idle"
+
+
 def _classify_non_ask(
     reply_id: str,
     reply_message: dict[str, Any] | None,

@@ -6,9 +6,9 @@ import asyncio
 import contextvars
 import os
 from contextlib import asynccontextmanager
-from datetime import UTC, datetime
 from typing import Any, Final
 
+from uwork_kernel.hitl.rules import _reply_parked_status
 from uwork_kernel.platform import lifecycle
 from uwork_kernel.turn.auxiliary import (
     auxiliary_mode_of,
@@ -60,10 +60,6 @@ _OFFICIAL_TERMINAL: Final[dict[str, tuple[str, str | None, str | None]]] = {
     "exceed_max_iters": ("completed", "completed", None),
     "error": ("error", "error", "error"),
 }
-
-
-def _utc_now() -> datetime:
-    return datetime.now(UTC)
 
 
 class RoundRecoveryService:
@@ -189,10 +185,8 @@ class RoundRecoveryService:
         target_running = snapshot.status == "running" and snapshot.active_reply_id == reply_id
         # 补预检先于收口分支：unknown 行官方已终态时先补预检，否则 R-15 饿死永久 in_flight。
         if (
-            record.billable
-            and record.admission_status in ("in_progress", "unknown")
-            and record.batch_state == BatchState.UNKNOWN
-            and not target_running
+            record.billable and record.admission_status in ("in_progress", "unknown")
+            and record.batch_state == BatchState.UNKNOWN and not target_running
         ):
             if (refreshed := await self._reprecheck(record)) is None:
                 return
@@ -228,14 +222,16 @@ class RoundRecoveryService:
                 str(stop) if stop else None,
             )
             return
-        if snapshot.status in _OFFICIAL_PARKED:
+        parked_status = snapshot.status if snapshot.status != "idle" else _reply_parked_status(
+            getattr(snapshot, "reply_message", None))
+        if parked_status in _OFFICIAL_PARKED:
             # 云端 running 是已获准执行的权威事实：不得逆向 CAS 或回退本地 RESUMED。
             cloud_running = (
                 record.billable
                 and cloud_round is not None
                 and str(cloud_round.get("execution_state") or "") == "running"
             )
-            if snapshot.status == "awaiting_permission":
+            if parked_status == "awaiting_permission":
                 if not cloud_running and record.run_state != RunState.AWAITING_PERMISSION:
                     try:
                         record = self._store.transition(

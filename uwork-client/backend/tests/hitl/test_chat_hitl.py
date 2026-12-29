@@ -768,6 +768,49 @@ async def test_probe_keeps_official_parked_states_off_idle_error(
         assert record.run_state == RunState.AWAITING_PERMISSION
 
 
+def _memory_tail_message() -> Msg:
+    return Msg(
+        name="memory", role="assistant", id="memory-1",
+        content=[TextBlock(type="text", text="memory hint")],
+    )
+
+
+@pytest.mark.parametrize(
+    ("block_state", "expect_local_awaiting"),
+    [("asking", True), ("submitted", False)],
+)
+async def test_recovery_keeps_memory_tail_parked_reply_off_idle_error(
+    tmp_path: Path, block_state: str, expect_local_awaiting: bool,
+) -> None:
+    """记忆尾消息致官方 status=idle：reply 实际 parked，恢复不得杀成 error。"""
+    db_path = tmp_path / "platform.db"
+    create_platform_schema(db_path)
+    store = PendingReplyStore(db_path)
+    store.upsert_started(
+        reply_id=REPLY, session_id=SESSION, space_id="sp-1", model_id="m-1",
+        billable=True, batch_state="yes", admission_status="accepted", expires_at=EXPIRES,
+    )
+    services = _OfficialServices(
+        "idle",
+        [_parked_message(REPLY, block_state), _memory_tail_message()],
+    )
+    probe = _probe(services)
+    snapshot = await probe.snapshot(REPLY, SESSION)
+    assert snapshot.status == "idle"  # 官方只看尾消息（记忆）误判 idle
+
+    cloud = RecordingCloud()
+    coordinator = RoundCloseCoordinator(store, db_path=db_path, cloud=cloud)
+    recovery = RoundRecoveryService(
+        store=store, db_path=db_path, official=probe, cloud=cloud, close=coordinator,
+    )
+    await recovery.recover_once()
+    record = store.get(REPLY)
+    assert record is not None
+    assert record.run_state != RunState.TERMINAL
+    if expect_local_awaiting:
+        assert record.run_state == RunState.AWAITING_PERMISSION
+
+
 def test_request_digest_rule_matches_design() -> None:
     """digest 规则：任何 input 一律 SHA-256(UTF-8 原文) 十六进制，不重新序列化、不回显原文。"""
     raw = '{"path": "/tmp/a.txt"}'
@@ -1002,6 +1045,106 @@ async def test_answer_lease_reread_is_bounded(
     assert result.status == "permission_conflict"
     assert result.code == CHAT_PERMISSION_CONFLICT
     assert official.status_calls == 4  # 初次 + 3 次有界重读
+    assert official.chat_calls == []
+
+
+async def test_answer_memory_tail_idle_with_parked_ask_still_dispatches(
+    tmp_path: Path,
+) -> None:
+    """ReMe 记忆尾消息令官方 status 误返 idle：reply 自身 parked AskUser 仍判 awaiting。"""
+    db_path = tmp_path / "platform.db"
+    create_platform_schema(db_path)
+    store = _prepare(db_path, awaiting=False)
+    official = AskUserStub(
+        status="idle", submitted={"call-9": ("AskUser", _ASK_INPUT)}
+    )
+    service = _ask_user_service(official, store=store)
+
+    result = await service.answer(
+        SESSION,
+        _answer_command([_result("call-9", [
+            ("选哪个方案？", ["B"], None),
+            ("何时上线？", ["本周"], None),
+        ])]),
+    )
+
+    assert result.status == "dispatched", result
+    assert len(official.chat_calls) == 1
+
+
+class _LaggingAskUserStub(AskUserStub):
+    """卡片已渲染、历史尚未持久 parked 调用：前 lag 次读 parked 未见且租约仍持有。"""
+
+    def __init__(self, *, lag: int) -> None:
+        super().__init__(
+            status="running", submitted={"call-9": ("AskUser", _ASK_INPUT)}
+        )
+        self._lag = lag
+        self.status_calls = 0
+        self.history_calls = 0
+
+    async def status(self, agent_id: str, session_id: str) -> dict[str, str]:
+        self.status_calls += 1
+        current = "running" if self.status_calls <= self._lag else "awaiting_external_result"
+        return {"session_id": session_id, "status": current}
+
+    async def history(
+        self, agent_id: str, session_id: str, *, before: str | None = None,
+        limit: int = 200,
+    ) -> dict[str, Any]:
+        self.history_calls += 1
+        if self.history_calls <= self._lag:
+            return {
+                "messages": [{"id": REPLY, "role": "assistant", "content": []}],
+                "has_more": False, "event_cursor": None,
+            }
+        return await super().history(agent_id, session_id, before=before, limit=limit)
+
+
+async def test_answer_lagging_history_waits_for_parked_persist(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """卡片先于历史持久：running 且未见 parked 时等待，不立即判冲突。"""
+    from uwork_kernel.hitl import answer_rules
+
+    monkeypatch.setattr(answer_rules, "LEASE_REREAD_DELAY_SECONDS", 0)
+    db_path = tmp_path / "platform.db"
+    create_platform_schema(db_path)
+    store = _prepare(db_path, awaiting=False)
+    official = _LaggingAskUserStub(lag=2)
+    service = _ask_user_service(official, store=store)
+
+    result = await service.answer(
+        SESSION,
+        _answer_command([_result("call-9", [
+            ("选哪个方案？", ["B"], None),
+            ("何时上线？", ["本周"], None),
+        ])]),
+    )
+
+    assert result.status == "dispatched", result
+    assert official.status_calls == 3 and official.history_calls == 3
+    assert len(official.chat_calls) == 1
+
+
+async def test_answer_true_idle_without_parked_remains_conflict(tmp_path: Path) -> None:
+    """reply 无 parked 调用的真 idle：仍按权限冲突拒绝，不误判 awaiting。"""
+    db_path = tmp_path / "platform.db"
+    create_platform_schema(db_path)
+    store = _prepare(db_path, awaiting=False)
+    official = AskUserStub(status="idle", submitted={})
+    service = _ask_user_service(official, store=store)
+
+    result = await service.answer(
+        SESSION,
+        _answer_command([_result("call-9", [
+            ("选哪个方案？", ["A"], None),
+            ("何时上线？", ["本周"], None),
+        ])]),
+    )
+
+    assert result.status == "permission_conflict"
+    assert result.code == CHAT_PERMISSION_CONFLICT
     assert official.chat_calls == []
 
 
@@ -1272,6 +1415,43 @@ async def test_answer_confirmed_not_delivered_reports_tool_failure(tmp_path: Pat
     assert not (failure[0].get("metadata") or {}).get("answers")  # 不是重发答案
     assert close.calls == []
     assert store.get(REPLY).run_state != RunState.TERMINAL  # type: ignore[union-attr]
+
+
+class _MemoryTailFailFirstStub(_FailFirstSendStub):
+    """首读正常、发送失败后的核对读遇记忆尾部遮蔽（官方 status 返 idle）。"""
+
+    def __init__(self, **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        self.status_calls = 0
+
+    async def status(self, agent_id: str, session_id: str) -> dict[str, str]:
+        self.status_calls += 1
+        current = "awaiting_external_result" if self.status_calls == 1 else "idle"
+        return {"session_id": session_id, "status": current}
+
+
+async def test_answer_memory_tail_idle_failed_send_still_reports_tool_failure(
+    tmp_path: Path,
+) -> None:
+    """核对读遇记忆尾部 idle：reply 仍 parked AskUser 时按未送达回报工具失败。"""
+    db_path = tmp_path / "platform.db"
+    create_platform_schema(db_path)
+    store = _prepare(db_path, awaiting=False)
+    official = _MemoryTailFailFirstStub(
+        submitted={"call-9": ("AskUser", _ASK_INPUT)}
+    )
+    close = RecordingClose()
+    service = _ask_user_service(official, close=close, store=store)
+
+    result = await service.answer(
+        SESSION, _answer_command([_result("call-9", [
+            ("选哪个方案？", ["A"], None), ("何时上线？", ["本周"], None),
+        ])])
+    )
+
+    assert result.status == "reported_failed", result
+    assert len(official.chat_calls) == 2
+    assert close.calls == []
 
 
 async def test_answer_unverifiable_never_sends_second_result(tmp_path: Path) -> None:

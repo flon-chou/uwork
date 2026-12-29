@@ -39,6 +39,7 @@ from uwork_kernel.hitl.rules import (  # re-export（既有 import 面稳定）
     _conflict,
     _has_applied_evidence,
     _is_capacity_rejected,
+    _reply_parked_status,
     _validate_asking_snapshot,
     request_digest_of,
 )
@@ -149,11 +150,11 @@ class ChatHitlService:
         self, session_id: str, agent_id: str, reply_id: str,
         results: list[AskUserCallAnswers],
     ) -> HitlResumeResult:
-        official_status, reply_message = await read_ask_snapshot(
+        parked_status, reply_message = await read_ask_snapshot(
             reply_id, lambda: self._official_status(agent_id, session_id),
             lambda: self._history_all(agent_id, session_id))
         submitted = _ask_user_calls_of(reply_message)
-        if official_status == "awaiting_external_result":
+        if parked_status == "awaiting_external_result":
             failure = _validate_ask_snapshot(reply_id, results, submitted)
             if failure is not None:
                 return failure
@@ -164,9 +165,7 @@ class ChatHitlService:
         # —— 先云端准入，后官方 /chat/（同 resume §10.3-5/6）——
         store = self._require_store()
         record = store.get(reply_id)
-        if record is None or record.run_state in (
-            RunState.TERMINAL, RunState.ADMISSION_REJECTED,
-        ):
+        if record is None or record.run_state in (RunState.TERMINAL, RunState.ADMISSION_REJECTED):
             return _conflict(reply_id, CHAT_PERMISSION_CONFLICT)
         version: int | None = None
         if record.billable:
@@ -210,9 +209,7 @@ class ChatHitlService:
         # —— 先云端准入，后官方 /chat/（§10.3-5/6）——
         store = self._require_store()
         record = store.get(reply_id)
-        if record is None or record.run_state in (
-            RunState.TERMINAL, RunState.ADMISSION_REJECTED,
-        ):
+        if record is None or record.run_state in (RunState.TERMINAL, RunState.ADMISSION_REJECTED):
             return _conflict(reply_id, CHAT_PERMISSION_CONFLICT)
         version: int | None = None
         if record.billable:
@@ -328,7 +325,9 @@ class ChatHitlService:
         unknown = HitlResumeResult(
             status="delivery_unknown", reply_id=reply_id, code="CHAT_RESULT_UNKNOWN"
         )
-        if not verified or status != "awaiting_external_result" or reply_message is None:
+        if not verified or reply_message is None or (
+            _reply_parked_status(reply_message) != "awaiting_external_result"
+        ):
             return unknown
         # 只对仍挂起的调用回报失败；已有结果的调用一律不碰（防覆盖已答）
         pending = _ask_user_calls_of(reply_message)

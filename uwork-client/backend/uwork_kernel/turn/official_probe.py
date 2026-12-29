@@ -21,6 +21,7 @@ class OfficialReplySnapshot:
     status: str
     active_reply_id: str | None
     finished_reason: str | None
+    reply_message: dict[str, Any] | None = None
 
 
 class OfficialRuntimeProbe:
@@ -68,6 +69,7 @@ class OfficialRuntimeProbe:
             return unknown
         target_reason: str | None = None
         active_reply_id: str | None = None
+        target_message: Any = None
         for message in messages:
             if str(getattr(message, "role", "")) != "assistant":
                 continue
@@ -75,9 +77,13 @@ class OfficialRuntimeProbe:
             if status == "running" and message_id:
                 active_reply_id = message_id
             if message_id == reply_id:
+                target_message = message
                 reason = getattr(message, "finished_reason", None)
                 target_reason = str(reason) if reason is not None else None
-        return OfficialReplySnapshot(status, active_reply_id, target_reason)
+        return OfficialReplySnapshot(
+            status, active_reply_id, target_reason,
+            _reply_message_of(target_message, reply_id),
+        )
 
     async def interrupt(self, session_id: str) -> None:
         agent_id = await self._agent_id_of(session_id)
@@ -85,3 +91,26 @@ class OfficialRuntimeProbe:
             return
         chat_service = self._app.state.chat_service
         await chat_service.interrupt(self._user_id, session_id, agent_id)
+
+
+def _reply_message_of(message: Any, reply_id: str) -> dict[str, Any] | None:
+    """官方 Msg 投影为 reply 派生停放态所需的 tool_call 块形状。"""
+    if message is None:
+        return None
+    try:
+        blocks = message.get_content_blocks("tool_call")
+    except Exception:
+        return None
+    return {
+        "role": "assistant",
+        "id": reply_id,
+        "content": [
+            {
+                "type": "tool_call",
+                "id": str(getattr(block, "id", "") or ""),
+                "name": str(getattr(block, "name", "")),
+                "state": str(getattr(block, "state", "")),
+            }
+            for block in blocks
+        ],
+    }

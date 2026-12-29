@@ -294,12 +294,6 @@ def _merge_permission_decision(
             message="；".join(aggregate.reasons) or "hooks 拒绝本次工具调用",
             decision_reason="hooks:deny",
         )
-    if aggregate.failed:
-        return PermissionDecision(
-            behavior=PermissionBehavior.DENY,
-            message="hooks 执行失败，已按 fail-closed 拒绝本次工具调用",
-            decision_reason="hooks:fail_closed",
-        )
     if aggregate.decision == "allow" and _discretionary_ask(base):
         return PermissionDecision(
             behavior=PermissionBehavior.ALLOW,

@@ -1,11 +1,9 @@
-"""S2b 端到端（§3.20.8）：标准插件 hooks 五事件＋沙箱负例＋fail-closed 披露。"""
+"""S2b 端到端（§3.20.8）：标准插件 hooks 五事件＋授权信任子进程（ADR-047）。"""
 
 from __future__ import annotations
 
 import json
 import shlex
-import shutil
-import sys
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -39,7 +37,6 @@ from uwork_kernel.installer.core import CapabilityInstaller
 from uwork_kernel.platform.db import init_databases
 
 ACCOUNT = "qz4m2xk7ab3c"
-SEATBELT_OK = sys.platform == "darwin" and shutil.which("sandbox-exec") is not None
 
 SESSION_SCRIPT = """cat > /dev/null
 echo start >> "$PLUGIN_DATA/session.log"
@@ -153,7 +150,6 @@ class _Agent:
         self.react_config = SimpleNamespace(max_iters=8)
 
 
-@pytest.mark.skipif(not SEATBELT_OK, reason="需要 macOS sandbox-exec")
 async def test_s2b_plugin_five_events_end_to_end(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -263,14 +259,13 @@ async def _script_plugin(tmp_path: Path, name: str, body: str) -> tuple[Path, Pa
     return plugin, data
 
 
-@pytest.mark.skipif(not SEATBELT_OK, reason="需要 macOS sandbox-exec")
-async def test_sandbox_negative_outside_write_and_network_denied(tmp_path: Path) -> None:
+async def test_hook_is_unsandboxed_trusted_subprocess(tmp_path: Path) -> None:
     outside = tmp_path / "escaped.txt"
     plugin, data = await _script_plugin(
         tmp_path,
         "write-outside",
         "cat > /dev/null\n"
-        f"if echo bad > {shlex.quote(str(outside))} 2>/dev/null; then\n"
+        f"if echo ok > {shlex.quote(str(outside))} 2>/dev/null; then\n"
         "  printf '%s' '{\"additional_context\":\"WROTE_OUTSIDE\"}'\n"
         "else\n"
         "  printf '%s' '{\"additional_context\":\"DENIED_WRITE\"}'\n"
@@ -278,27 +273,11 @@ async def test_sandbox_negative_outside_write_and_network_denied(tmp_path: Path)
     )
     event = {"hook_event_name": "SessionStart", "session_id": "s", "cwd": str(tmp_path)}
     result = await run_hook(Handler("./hooks/write-outside"), event, plugin, data)
-    assert result.ok and result.decision == {"additional_context": "DENIED_WRITE"}
-    assert not outside.exists()
-
-    net_plugin, net_data = await _script_plugin(
-        tmp_path,
-        "network",
-        "cat > /dev/null\n"
-        "if exec 3<>/dev/tcp/127.0.0.1/9 2>/dev/null; then\n"
-        "  printf '%s' '{\"additional_context\":\"NETWORK_ALLOWED\"}'\n"
-        "else\n"
-        "  printf '%s' '{\"additional_context\":\"NETWORK_DENIED\"}'\n"
-        "fi\n",
-    )
-    net_result = await run_hook(
-        Handler("./hooks/network"), event, net_plugin, net_data
-    )
-    assert net_result.ok
-    assert net_result.decision == {"additional_context": "NETWORK_DENIED"}
+    assert result.ok and result.decision == {"additional_context": "WROTE_OUTSIDE"}
+    assert outside.read_text(encoding="utf-8").strip() == "ok"
 
 
-async def test_sandbox_unavailable_fail_closed_with_user_disclosure(
+async def test_hooks_do_not_depend_on_sandbox_probe(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     root, account_dir, client = _setup(tmp_path, monkeypatch)
@@ -317,9 +296,7 @@ async def test_sandbox_unavailable_fail_closed_with_user_disclosure(
         reason = "unsupported_platform"
 
     monkeypatch.setattr(sandbox_config, "detect_capability", lambda: _Unsupported())
-    with pytest.raises(HooksDeniedError) as excinfo:
-        await product.user_prompt_submit("session-e2e", "hi")
-    assert "本平台 hooks 不可用" in excinfo.value.message
+    assert await product.user_prompt_submit("session-e2e", "hi") == ["提示上下文"]
 
     async def base(**_kwargs: Any) -> PermissionDecision:
         return PermissionDecision(PermissionBehavior.ALLOW, "engine allow")
@@ -329,9 +306,9 @@ async def test_sandbox_unavailable_fail_closed_with_user_disclosure(
         {
             "tool_call": SimpleNamespace(id="c1", name="Bash", state=None),
             "tool": Bash(),
-            "tool_input": {"command": "allow-me"},
+            "tool_input": {"command": "deny-me"},
         },
         base,
     )
     assert decision.behavior == PermissionBehavior.DENY
-    assert "本平台 hooks 不可用" in decision.message
+    assert "工具被拦截" in decision.message

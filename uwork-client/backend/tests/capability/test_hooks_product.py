@@ -15,7 +15,7 @@ from uwork_kernel.capability.hooks_manifest import (
     HOOKS_SCHEMA_1_1_0,
 )
 from uwork_kernel.capability.hooks_product import ProductHooks, append_hook_context
-from uwork_kernel.capability.hooks_runtime import HooksDeniedError
+from uwork_kernel.capability.hooks_runtime import HookAggregate, HooksDeniedError
 from uwork_kernel.capability.plugin_manifest import PLUGIN_SCHEMA_1_1_0
 from uwork_kernel.dispatch.send import ChatSendService, SendCommand
 from uwork_kernel.platform.db import init_databases
@@ -239,3 +239,61 @@ async def test_session_start_runs_once_for_new_session(tmp_path: Path) -> None:
     assert "hook_context" not in official.messages[1]["metadata"]
     assert len(log.read_text(encoding="utf-8").splitlines()) == 1
 
+
+
+async def test_user_prompt_submit_failure_does_not_block(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assembly, _ = _setup(
+        tmp_path,
+        {"prompt": PROMPT_CTX},
+        {"UserPromptSubmit": [{"command": "./hooks/prompt"}]},
+    )
+
+    async def failed_event(*_args: Any, **_kwargs: Any) -> HookAggregate:
+        return HookAggregate(failed=True, decision=None, contexts=("提示上下文",))
+
+    monkeypatch.setattr("uwork_kernel.capability.hooks_product.run_event", failed_event)
+    hooks = ProductHooks.from_assembly(assembly, db_path=assembly.account_dir / "platform.db")
+    assert await hooks.user_prompt_submit("session-1", "hi") == ["提示上下文"]
+
+
+async def test_user_prompt_submit_explicit_deny_blocks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assembly, _ = _setup(
+        tmp_path,
+        {"prompt": PROMPT_DENY},
+        {"UserPromptSubmit": [{"command": "./hooks/prompt"}]},
+    )
+
+    async def denied_event(*_args: Any, **_kwargs: Any) -> HookAggregate:
+        return HookAggregate(decision="deny", reasons=("内容不符合规范",))
+
+    monkeypatch.setattr("uwork_kernel.capability.hooks_product.run_event", denied_event)
+    hooks = ProductHooks.from_assembly(assembly, db_path=assembly.account_dir / "platform.db")
+    with pytest.raises(HooksDeniedError) as excinfo:
+        await hooks.user_prompt_submit("session-1", "hi")
+    assert excinfo.value.code == HOOKS_REQUEST_DENIED
+    assert "内容不符合规范" in excinfo.value.message
+
+
+async def test_user_prompt_submit_failing_hook_does_not_block_send(tmp_path: Path) -> None:
+    assembly, _ = _setup(
+        tmp_path,
+        {"prompt": "cat > /dev/null\nexit 3\n"},
+        {"UserPromptSubmit": [{"command": "./hooks/prompt"}]},
+    )
+    hooks = ProductHooks.from_assembly(assembly, db_path=assembly.account_dir / "platform.db")
+    official = _FakeOfficial()
+    service = ChatSendService(
+        account_id=ACCOUNT,
+        db_path=assembly.account_dir / "platform.db",
+        official=official,
+        spaces=_FakeSpaces(),
+        model_config=_FakeModels(),
+        hooks=hooks,
+    )
+    record = await service.send(_command())
+    assert record.status == "accepted"
+    assert "hook_context" not in official.messages[0]["metadata"]

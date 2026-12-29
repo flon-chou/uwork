@@ -3,7 +3,8 @@
 执行根读写挂载＋系统运行只读；敏感路径 deny 复用 platform/path_policy.py 清单；
 网络放行（对齐 QwenPaw：pip/git/npm/curl 可用性）；env 白名单不含内核秘密；
 CLI 基础设施受控只读例外（managed-bin＋登记 bin realpath＋启动器运行时最小路径）；
-探针仅 macOS seatbelt；其他平台或不可用由调用方回落裸机并披露，不 fail-closed。
+探针：macOS seatbelt／Windows AppContainer；不可用由调用方回落裸机并披露，
+不 fail-closed；Windows AppContainer 已实现、真机验证待 Windows 环境。
 """
 
 from __future__ import annotations
@@ -51,10 +52,14 @@ SYSTEM_READ_LITERALS: tuple[str, ...] = (
 )
 DEVICE_WRITE_LITERALS: tuple[str, ...] = ("/dev/null", "/dev/zero", "/dev/tty")
 BASELINE_ENV_KEYS: tuple[str, ...] = ("PATH", "LANG", "LC_ALL", "TZ")
+WINDOWS_BASELINE_ENV_KEYS: tuple[str, ...] = (
+    "PATHEXT", "SystemRoot", "SYSTEMROOT", "SystemDrive", "COMSPEC", "WINDIR",
+)
 
 
 class SandboxMode(StrEnum):
     SEATBELT = "seatbelt"
+    WINDOWS = "windows"
     UNAVAILABLE = "unavailable"
 
 
@@ -254,18 +259,21 @@ def _under(path: str, prefix: str) -> bool:
 
 
 def detect_capability() -> SandboxCapability:
-    """平台探针：仅 macOS seatbelt 具备 deny-default 文件系统隔离能力。"""
+    """平台探针：macOS seatbelt／Windows AppContainer 提供 deny-default 文件隔离。"""
     if sys.platform == "darwin":
         if shutil.which("sandbox-exec") is not None:
             return SandboxCapability(True, SandboxMode.SEATBELT, "")
         return SandboxCapability(False, SandboxMode.SEATBELT, "sandbox_exec_missing")
+    if sys.platform == "win32":
+        from uwork_kernel.sandbox.windows import probe_windows_appcontainer
+        return probe_windows_appcontainer()
     return SandboxCapability(False, SandboxMode.UNAVAILABLE, "unsupported_platform")
 
 
 def build_child_env(config: SandboxConfig) -> dict[str, str]:
     """白名单环境：基础运行变量＋config.env；HOME/TMPDIR 指向执行根。"""
     env: dict[str, str] = {}
-    for key in BASELINE_ENV_KEYS:
+    for key in (*BASELINE_ENV_KEYS, *WINDOWS_BASELINE_ENV_KEYS):
         value = config.env.get(key) or os.environ.get(key)
         if value:
             env[key] = value
@@ -273,4 +281,7 @@ def build_child_env(config: SandboxConfig) -> dict[str, str]:
     env.setdefault("PATH", "/usr/bin:/bin")
     env["HOME"] = str(config.env.get("HOME") or config.execution_root)
     env["TMPDIR"] = str(config.env.get("TMPDIR") or config.execution_root)
+    if os.name == "nt":
+        for key in ("USERPROFILE", "TEMP", "TMP"):
+            env[key] = str(config.env.get(key) or config.execution_root)
     return env

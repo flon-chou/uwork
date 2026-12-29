@@ -8,6 +8,7 @@ list_tools 已先探针回落裸机，不在此处遮挡）。
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
+from typing import Any
 
 from agentscope.tool import DirEntry, ExecResult, LocalBackend
 
@@ -43,7 +44,7 @@ class SandboxedBackend(LocalBackend):
         self._config = config
         self._capability = capability
 
-    def _require_sandbox(self) -> SeatbeltSandbox:
+    def _require_sandbox(self) -> Any:
         if self._config.mode == SandboxMode.UNAVAILABLE:
             raise SandboxUnavailableError("sandbox_unavailable")
         capability = self._capability or detect_capability()
@@ -51,7 +52,14 @@ class SandboxedBackend(LocalBackend):
             raise SandboxUnavailableError(capability.reason or "sandbox_unavailable")
         if self._config.mode != capability.mode:
             raise SandboxUnavailableError("sandbox_mode_mismatch")
-        sandbox = SeatbeltSandbox(self._config)
+        sandbox: Any
+        if capability.mode == SandboxMode.SEATBELT:
+            sandbox = SeatbeltSandbox(self._config)
+        elif capability.mode == SandboxMode.WINDOWS:
+            from uwork_kernel.sandbox.windows import WindowsAppContainerSandbox
+            sandbox = WindowsAppContainerSandbox(self._config)
+        else:
+            raise SandboxUnavailableError("unsupported_platform")
         required = {"read", "write"} | (
             set() if self._config.network_allow else {"network"})
         if not required <= sandbox.enforced_fields():

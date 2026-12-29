@@ -31,7 +31,6 @@ HOOK_HANDLER_FAILED = "HOOK_HANDLER_FAILED"
 HOOKS_UNAVAILABLE = "HOOKS_UNAVAILABLE"
 HOOKS_REQUEST_DENIED = "HOOKS_REQUEST_DENIED"
 
-_PLACEHOLDER_RE = re.compile(r"\$\{(PLUGIN_ROOT|PLUGIN_DATA)\}")
 _ALLOWED_TOP_KEYS = frozenset({"$schema", "hooks"})
 _ALLOWED_HANDLER_KEYS = frozenset({"command", "args", "extensions"})
 
@@ -149,17 +148,29 @@ def resolve_command(command: str, plugin_root: str | Path) -> str:
     return command
 
 
-def expand_placeholders(value: str, plugin_root: str, plugin_data: str) -> str:
-    """单遍非递归展开 ${PLUGIN_ROOT}/${PLUGIN_DATA}（re.sub 不重扫替换文本）。"""
-    mapping = {"PLUGIN_ROOT": plugin_root, "PLUGIN_DATA": plugin_data}
-    return _PLACEHOLDER_RE.sub(lambda match: mapping[match.group(1)], value)
+def expand_placeholders(
+    value: str,
+    plugin_root: str,
+    plugin_data: str,
+    var_names: tuple[str, str] = ("PLUGIN_ROOT", "PLUGIN_DATA"),
+) -> str:
+    """单遍非递归展开 ${VAR0}/${VAR1}（re.sub 不重扫替换文本）。"""
+    mapping = {var_names[0]: plugin_root, var_names[1]: plugin_data}
+    pattern = re.compile(r"\$\{(" + "|".join(re.escape(n) for n in var_names) + r")\}")
+    return pattern.sub(lambda match: mapping[match.group(1)], value)
 
 
 def handler_argv(
-    handler: Handler, plugin_root: str | Path, plugin_data: str | Path
+    handler: Handler,
+    plugin_root: str | Path,
+    plugin_data: str | Path,
+    var_names: tuple[str, str] = ("PLUGIN_ROOT", "PLUGIN_DATA"),
 ) -> list[str]:
-    """构造 argv：command 仅解析不展开；args 单遍展开插件变量。"""
+    """构造 argv：command 仅解析不展开；args 单遍展开变量（默认插件变量）。"""
     root = os.path.realpath(plugin_root)
     data = os.path.realpath(plugin_data)
     argv0 = resolve_command(handler.command, root)
-    return [argv0, *(expand_placeholders(arg, root, data) for arg in handler.args)]
+    return [
+        argv0,
+        *(expand_placeholders(arg, root, data, var_names) for arg in handler.args),
+    ]

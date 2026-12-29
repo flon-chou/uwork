@@ -7,8 +7,8 @@
 from __future__ import annotations
 
 import json
-import logging
 import os
+import sys
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -22,11 +22,11 @@ from uwork_kernel.capability.hooks_manifest import (
     HOOKS_UNAVAILABLE,
     Handler,
     HooksManifestError,
+    expand_placeholders,
     handler_argv,
 )
+from uwork_kernel.capability.hooks_matcher import Matcher
 from uwork_kernel.platform.errors import CodeMessageError
-
-logger = logging.getLogger("uwork_kernel.capability.hooks_runtime")
 
 HOOK_TIMEOUT_SECONDS = 30.0
 MAX_HOOK_OUTPUT_BYTES = 1024 * 1024
@@ -54,6 +54,12 @@ class HookBinding:
     plugin_root: Path
     plugin_data: Path
     handler: Handler
+    source: str = "plugin"
+    matcher: Matcher | None = None
+    timeout: float = HOOK_TIMEOUT_SECONDS
+    is_async: bool = False
+    shell_command: str | None = None
+    var_names: tuple[str, str] = ("PLUGIN_ROOT", "PLUGIN_DATA")
 
 
 @dataclass(frozen=True)
@@ -88,8 +94,12 @@ class HookAggregate:
     details: tuple[str, ...] = ()
 
 
-def hook_env(plugin_root: str, plugin_data: str) -> dict[str, str]:
-    """白名单环境：仅基础运行变量＋PLUGIN_ROOT/PLUGIN_DATA，HOME/TMPDIR 指向数据位。"""
+def hook_env(
+    plugin_root: str,
+    plugin_data: str,
+    var_names: tuple[str, str] = ("PLUGIN_ROOT", "PLUGIN_DATA"),
+) -> dict[str, str]:
+    """白名单环境：仅基础运行变量＋根/数据变量，HOME/TMPDIR 指向数据位。"""
     env: dict[str, str] = {}
     for key in _BASE_ENV_KEYS:
         value = os.environ.get(key)
@@ -98,9 +108,16 @@ def hook_env(plugin_root: str, plugin_data: str) -> dict[str, str]:
     env.setdefault("PATH", "/usr/bin:/bin")
     env["HOME"] = plugin_data
     env["TMPDIR"] = plugin_data
-    env["PLUGIN_ROOT"] = plugin_root
-    env["PLUGIN_DATA"] = plugin_data
+    env[var_names[0]] = plugin_root
+    env[var_names[1]] = plugin_data
     return env
+
+
+def _shell_argv(command: str) -> list[str]:
+    """shell 形态 argv：POSIX sh -c／Windows PowerShell（命令串交平台 shell）。"""
+    if sys.platform == "win32":
+        return ["powershell", "-NoProfile", "-Command", command]
+    return ["sh", "-c", command]
 
 
 async def _sandbox_runner(invocation: HookInvocation) -> ExecResult:
@@ -131,6 +148,8 @@ async def run_hook(
     *,
     runner: HookRunner | None = None,
     timeout: float = HOOK_TIMEOUT_SECONDS,
+    shell_command: str | None = None,
+    var_names: tuple[str, str] = ("PLUGIN_ROOT", "PLUGIN_DATA"),
 ) -> HookResult:
     """执行单个 handler：解析 argv/env/stdin→新进程→校验退出码与输出闭包。"""
     root = os.path.realpath(plugin_root)
@@ -139,15 +158,18 @@ async def run_hook(
         Path(data).mkdir(parents=True, exist_ok=True)
     except OSError:
         return HookResult(False, code=HOOK_HANDLER_FAILED, detail="spawn_failed")
-    try:
-        argv = handler_argv(handler, root, data)
-    except HooksManifestError:
-        return HookResult(False, code=HOOK_HANDLER_FAILED, detail="command_invalid")
+    if shell_command is not None:
+        argv = _shell_argv(expand_placeholders(shell_command, root, data, var_names))
+    else:
+        try:
+            argv = handler_argv(handler, root, data, var_names)
+        except HooksManifestError:
+            return HookResult(False, code=HOOK_HANDLER_FAILED, detail="command_invalid")
     payload = json.dumps(event_input, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     invocation = HookInvocation(
         argv=tuple(argv),
         cwd=root,
-        env=hook_env(root, data),
+        env=hook_env(root, data, var_names),
         stdin=payload,
         timeout=timeout,
         plugin_root=root,
@@ -278,34 +300,3 @@ def merge_hook_results(event: str, results: Sequence[HookResult]) -> HookAggrega
         unavailable=unavailable,
         details=details,
     )
-
-
-async def run_event(
-    event: str,
-    bindings: Sequence[HookBinding],
-    event_input: dict[str, Any],
-    *,
-    runner: HookRunner | None = None,
-    timeout: float = HOOK_TIMEOUT_SECONDS,
-) -> HookAggregate:
-    """对同一事件输入逐个调用全部 handler（互不干扰）后合并结果。"""
-    results: list[HookResult] = []
-    for binding in bindings:
-        result = await run_hook(
-            binding.handler,
-            event_input,
-            binding.plugin_root,
-            binding.plugin_data,
-            runner=runner,
-            timeout=timeout,
-        )
-        if not result.ok:
-            logger.warning(
-                "hook_failed event=%s handler_plugin=%s code=%s detail=%s",
-                event,
-                binding.plugin_id,
-                result.code,
-                result.detail,
-            )
-        results.append(result)
-    return merge_hook_results(event, results)

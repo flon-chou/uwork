@@ -24,6 +24,7 @@ from agentscope.permission import PermissionBehavior, PermissionDecision
 from agentscope.tool import ToolResponse
 
 from uwork_kernel.capability.acting import normalized_tool_arguments
+from uwork_kernel.capability.hooks_dispatch import run_event
 from uwork_kernel.capability.hooks_product import (
     contexts_from_inputs,
     resolve_agent_cwd,
@@ -35,7 +36,6 @@ from uwork_kernel.capability.hooks_runtime import (
     HookAggregate,
     HookBinding,
     HookRunner,
-    run_event,
 )
 from uwork_kernel.capability.tool_profile import (
     project_tool_profile,

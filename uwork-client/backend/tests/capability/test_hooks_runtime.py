@@ -13,6 +13,7 @@ from typing import Any
 import pytest
 from agentscope.tool import ExecResult
 
+from uwork_kernel.capability.hooks_dispatch import run_event
 from uwork_kernel.capability.hooks_manifest import (
     HOOK_HANDLER_FAILED,
     HOOKS_UNAVAILABLE,
@@ -23,7 +24,6 @@ from uwork_kernel.capability.hooks_runtime import (
     HookInvocation,
     HookSandboxUnavailable,
     merge_hook_results,
-    run_event,
     run_hook,
 )
 

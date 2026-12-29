@@ -9,13 +9,13 @@ from collections.abc import Awaitable, Callable, Sequence
 from pathlib import Path
 from typing import Any
 
+from uwork_kernel.capability.hooks_dispatch import run_event
 from uwork_kernel.capability.hooks_registry import HookRegistry, load_hook_registry
 from uwork_kernel.capability.hooks_runtime import (
     HOOK_TIMEOUT_SECONDS,
     HookAggregate,
     HookRunner,
     HooksDeniedError,
-    run_event,
 )
 from uwork_kernel.capability.references import ReferenceDirectory
 from uwork_kernel.platform.db import connect_db

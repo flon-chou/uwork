@@ -226,7 +226,7 @@
   - Given 会话（含子 Agent/worker）中模型调用内置 `WebFetch` 且 URL 为合法 http/https 地址，When 抓取成功，Then 返回转为可读 Markdown 的页面正文（`<title>` 作为 `# 标题`），剔除脚本/样式/导航等噪音；工具只读，经官方只读快路径自动放行，不产生权限确认卡与规则注入。
   - Given 页面正文超过单回执上限，When 返回，Then 截断尾部给出总量与 `start_index` 续读偏移；模型可带 `start_index` 续读，尾段无截断标记；`start_index` 超界显式报总长。
   - Given URL 为空、非 http/https、无主机名或 `start_index` 非法，When 调用，Then 返回明确错误块且不发起请求。
-  - Given URL 目标为回环/私网/链路本地/云元数据/CGNAT/基准段/IPv6 ULA/IPv4-mapped 内嵌私网等地址，或重定向至此类地址，When 调用，Then 拒绝对目标发起请求（IP 字面量与 localhost 直接拒，域名逐地址校验，重定向最多 5 跳逐跳先验后连），返回地址不允许的失败回执。
+  - Given URL 目标为回环/私网/链路本地/云元数据/CGNAT/基准段/IPv6 ULA/IPv4-mapped 内嵌私网等地址，或重定向至此类地址，When 调用，Then 拒绝对目标发起请求（IP 字面量与 localhost 直接拒，域名解析一次并逐地址校验后将地址钉扎到连接、连接阶段不再二次解析，重定向最多 5 跳逐跳先验后连），返回地址不允许的失败回执。
   - Given 请求超时、TLS 证书校验失败、代理失败、HTTP 4xx/5xx、不支持的内容类型或响应体超上限，When 抓取，Then 返回 ≤300 字符的单行失败回执（含主机名与原因），不自动重试、不关闭 TLS 校验重试、不返回页面正文；运行日志仅记固定事件短语＋分类与耗时，不落 URL、主机名、页面正文或异常 message。
   - Given 抓取成功，When 投影本轮监控，Then 来源记录为 `{role: source, origin: web_fetch, entry_kind: website, title, url?}`，URL 仅 http/https、不携凭据；普通查询串与片段保留以支持打开，路径/查询/片段含 token、secret、password、api_key 等敏感词时不登记 url（只展示标题并禁打开）；失败抓取、模型正文网址不登记来源；无可核验记录时 `coverage` 记缺口。
   - Given 未提供浏览器渲染/JS 执行/登录认证/POST/二进制/PDF/搜索能力，When 调用，Then 明确不支持；不改变 US-CLI-68 的「不提供以浏览器读取网页的 Agent 工具面」硬约束。

@@ -7,7 +7,7 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { authStore } from "../../../authStore";
-import { HooksPage } from "../HooksPage";
+import { HOOK_EVENT_ORDER, HooksPage } from "../HooksPage";
 
 const setEnabled = vi.fn();
 const hooksBridge = vi.fn();
@@ -257,6 +257,35 @@ describe("Hooks 设置页（统一聚合＋用户级增删改）", () => {
     const handler = hooksUserSaveBridge.mock.calls[0][0].hooks.PostToolUse[0].hooks[0];
     expect(handler.command).toBe("echo edited");
     expect(handler.custom).toBe("keep");
+  });
+
+  it("扩展事件按生命周期序分组并进入表单事件选项", async () => {
+    expect(HOOK_EVENT_ORDER).toEqual([
+      "SessionStart", "UserPromptSubmit", "PreToolUse", "PermissionRequest",
+      "PostToolUse", "PostToolUseFailure", "PreCompact", "PostCompact",
+      "Stop", "StopFailure", "Interrupt", "SessionEnd", "Notification",
+      "PreModelSwitch", "PostModelSwitch",
+    ]);
+    const baseHandler = userRow.events[0].handlers[0];
+    const extendedRow = {
+      ...userRow,
+      events: [
+        ...userRow.events,
+        { event: "Notification", count: 1, handlers: [{ ...baseHandler, command: "echo notify" }] },
+        { event: "PreModelSwitch", count: 1, handlers: [{ ...baseHandler, command: "echo pre-switch" }] },
+      ],
+    };
+    hooksBridge.mockResolvedValue({
+      status: 200, body: { hooks: [extendedRow, pluginRow], skipped: [] },
+    });
+    stubBridge();
+    renderPage();
+    expect(await screen.findByRole("heading", { name: "Notification" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "PreModelSwitch" })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "新增钩子" }));
+    const dialog = await screen.findByRole("dialog");
+    await userEvent.click(within(dialog).getByRole("combobox", { name: "事件" }));
+    expect(await screen.findByRole("option", { name: "PermissionRequest" })).toBeInTheDocument();
   });
 
   it("exec 形态相对路径越界展示字段级错误（与服务端同规则）", async () => {

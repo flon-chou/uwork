@@ -1,4 +1,4 @@
-// Hooks 设置页（统一聚合＋用户级增删改，§3.20.8）：按五事件分组，用户级条目可编辑/删除/启停，
+// Hooks 设置页（统一聚合＋用户级增删改，§3.20.8）：按生命周期序事件分组，用户级条目可编辑/删除/启停，
 // 插件条目标来源/绑定启停/展开正文/跳详情；用户级整份提交 PUT，保存失败保留草稿＋可重试原因。
 
 import { Button, Input, InputNumber, Modal, Select, Switch } from "antd";
@@ -32,8 +32,18 @@ export const HOOK_EVENT_ORDER = [
   "SessionStart",
   "UserPromptSubmit",
   "PreToolUse",
+  "PermissionRequest",
   "PostToolUse",
+  "PostToolUseFailure",
+  "PreCompact",
+  "PostCompact",
   "Stop",
+  "StopFailure",
+  "Interrupt",
+  "SessionEnd",
+  "Notification",
+  "PreModelSwitch",
+  "PostModelSwitch",
 ] as const;
 
 const EXACT_MATCHER_CHARS = /^[A-Za-z0-9_\- ,|]+$/;

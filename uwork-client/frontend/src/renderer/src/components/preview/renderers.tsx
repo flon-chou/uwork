@@ -1,11 +1,12 @@
 /** 统一文件预览渲染器（client-infra §11.7）：PDF／docx／xlsx／xls／csv／pptx／
  * Markdown／HTML／文本／图片按类型渲染；所有库按需惰性加载，渲染后消毒禁外链。 */
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Button, Select, Typography } from "antd";
 import { renderAsync as renderDocx } from "docx-preview";
 import hljs from "highlight.js/lib/common";
 import MarkdownIt from "markdown-it";
+import { parseFrontmatter } from "../../format/frontmatter";
 import { sanitizeHtmlFragment, sanitizeRenderedDom, textOfRenderedDom } from "./previewSafety";
 import { codeLanguageOf, type PreviewKind } from "./previewKind";
 
@@ -42,15 +43,14 @@ function openLinkSafely(event: React.MouseEvent<HTMLElement>): void {
 }
 
 /** HTML 片段安全渲染（Markdown/HTML 共用）：消毒后不执行脚本、不加载外链资源。 */
-export function SanitizedHtml({ html }: { html: string }) {
+export function SanitizedHtml({ html, prefix }: { html: string; prefix?: ReactNode }) {
   const safe = useMemo(() => sanitizeHtmlFragment(html), [html]);
   return (
-    <div
-      className="uw-preview-richtext"
-      onClick={openLinkSafely}
-      // 消毒在 sanitizeHtmlFragment 内完成（DOMPurify + 外链资源剥离）
-      dangerouslySetInnerHTML={{ __html: safe }}
-    />
+    <div className="uw-preview-richtext" onClick={openLinkSafely}>
+      {prefix}
+      {/* 消毒在 sanitizeHtmlFragment 内完成（DOMPurify + 外链资源剥离） */}
+      <div className="uw-preview-richtext-body" dangerouslySetInnerHTML={{ __html: safe }} />
+    </div>
   );
 }
 
@@ -136,6 +136,27 @@ export function TextPreview({
 
 let markdownRenderer: InstanceType<typeof MarkdownIt> | null = null;
 
+function highlightFencedCode(code: string, lang: string): string {
+  const language = lang.trim().toLowerCase();
+  if (language !== "" && hljs.getLanguage(language) !== undefined) {
+    try {
+      return hljs.highlight(code, { language, ignoreIllegals: true }).value;
+    } catch {
+      // 高亮失败回落纯文本转义
+    }
+  }
+  return escapeText(code);
+}
+
+function markdownRendererOf(): InstanceType<typeof MarkdownIt> {
+  markdownRenderer ??= new MarkdownIt({
+    html: false,
+    linkify: true,
+    highlight: highlightFencedCode,
+  });
+  return markdownRenderer;
+}
+
 export function MarkdownPreview({
   bytes,
   onText,
@@ -143,16 +164,29 @@ export function MarkdownPreview({
 }: Pick<RendererProps, "bytes" | "onText" | "onError">) {
   const text = useMemo(() => new TextDecoder("utf-8").decode(bytes), [bytes]);
   useEffect(() => { onText?.(text); }, [text, onText]);
+  const parsed = useMemo(() => parseFrontmatter(text), [text]);
   const html = useMemo(() => {
     try {
-      markdownRenderer ??= new MarkdownIt({ html: false, linkify: true });
-      return markdownRenderer.render(text);
+      return markdownRendererOf().render(parsed.body);
     } catch (error) {
       onError(error);
       return "";
     }
-  }, [text, onError]);
-  return <SanitizedHtml html={html} />;
+  }, [parsed.body, onError]);
+  const meta = parsed.entries.length === 0 ? null : (
+    <section className="uw-preview-frontmatter" aria-label="元信息">
+      <div className="uw-preview-frontmatter-title">元信息</div>
+      <dl className="uw-preview-frontmatter-list">
+        {parsed.entries.map((entry, index) => (
+          <div className="uw-preview-frontmatter-row" key={`${entry.key}-${index}`}>
+            <dt>{entry.key}</dt>
+            <dd>{entry.value}</dd>
+          </div>
+        ))}
+      </dl>
+    </section>
+  );
+  return <SanitizedHtml html={html} prefix={meta} />;
 }
 
 export function HtmlPreview({

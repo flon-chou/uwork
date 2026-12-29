@@ -1,7 +1,7 @@
 import { App as AntdApp } from "antd";
 import { render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { DocxPreview, ExcelPreview, ImagePreview, docxFitScale, pdfFitScale, PptxPreview } from "../renderers";
+import { DocxPreview, ExcelPreview, ImagePreview, MarkdownPreview, docxFitScale, pdfFitScale, PptxPreview } from "../renderers";
 
 const pptxState = vi.hoisted(() => ({
   init: vi.fn(),
@@ -164,6 +164,61 @@ describe("预览渲染器边界（client-infra §11.7）", () => {
     unmount();
     expect(created[1].destroy).toHaveBeenCalled();
     expect(disconnected).toBe(1);
+  });
+
+  it("Markdown 预览把顶部 frontmatter 渲染为元信息块，正文不再被 --- 解析为 setext 标题", () => {
+    const source = [
+      "---",
+      "name: 跟进清单",
+      "description: 从回访汇总里提取待跟进事项",
+      "tags:",
+      "  - 回访",
+      "  - 跟进",
+      "---",
+      "",
+      "# 跟进清单",
+      "",
+      "正文段落",
+    ].join("\n");
+    const { container } = render(
+      <AntdApp>
+        <MarkdownPreview bytes={new TextEncoder().encode(source)} onText={vi.fn()} onError={vi.fn()} />
+      </AntdApp>,
+    );
+    const meta = container.querySelector(".uw-preview-frontmatter");
+    expect(meta).not.toBeNull();
+    expect(meta?.textContent).toContain("元信息");
+    expect(meta?.textContent).toContain("name");
+    expect(meta?.textContent).toContain("跟进清单");
+    expect(meta?.textContent).toContain("description");
+    expect(meta?.textContent).toContain("从回访汇总里提取待跟进事项");
+    expect(meta?.textContent).toContain("回访");
+    expect(meta?.textContent).toContain("跟进");
+    expect(container.querySelector("h2")).toBeNull();
+    expect(container.querySelector("h1")?.textContent).toBe("跟进清单");
+    expect(container.textContent).toContain("正文段落");
+  });
+
+  it("无 frontmatter 的 Markdown 预览不渲染元信息块", () => {
+    const source = "# 标题\n\n正文段落";
+    const { container } = render(
+      <AntdApp>
+        <MarkdownPreview bytes={new TextEncoder().encode(source)} onText={vi.fn()} onError={vi.fn()} />
+      </AntdApp>,
+    );
+    expect(container.querySelector(".uw-preview-frontmatter")).toBeNull();
+    expect(container.querySelector("h1")?.textContent).toBe("标题");
+    expect(container.textContent).toContain("正文段落");
+  });
+
+  it("首尾 --- 之间无 YAML 键值时保留正文，不误判为 frontmatter", () => {
+    const source = "---\n\n# 标题\n\n---\n\n正文段落";
+    const { container } = render(
+      <MarkdownPreview bytes={new TextEncoder().encode(source)} onText={vi.fn()} onError={vi.fn()} />,
+    );
+    expect(container.querySelector(".uw-preview-frontmatter")).toBeNull();
+    expect(container.querySelector("h1")?.textContent).toBe("标题");
+    expect(container.textContent).toContain("正文段落");
   });
 
   it("图片预览按文件名推断合法 MIME，不传非法 image/*", async () => {

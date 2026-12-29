@@ -1,0 +1,295 @@
+/* 定时任务：列表卡、模板画廊、创建/编辑弹窗与执行记录抽屉（client-ui §128–§130） */
+
+.uw-automation-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--uw-space-2);
+  min-width: 0;
+  padding: var(--uw-space-4);
+  border: 1px solid var(--uw-border-subtle);
+  border-radius: var(--uw-radius-md);
+  background: var(--uw-bg-elevated);
+  transition: border-color var(--uw-t-fast) var(--uw-ease);
+}
+
+.uw-automation-card:hover {
+  border-color: var(--uw-border-default);
+}
+
+.uw-automation-card-head {
+  display: flex;
+  align-items: center;
+  gap: var(--uw-space-2);
+  min-width: 0;
+}
+
+.uw-automation-card-icon {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  color: var(--uw-text-tertiary);
+  font-size: var(--uw-text-md);
+}
+
+.uw-automation-card-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--uw-text-primary);
+  font-size: var(--uw-text-sm);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.uw-automation-card-prompt {
+  display: -webkit-box;
+  min-height: calc(1.55em * 2);
+  margin: 0;
+  overflow: hidden;
+  color: var(--uw-text-secondary);
+  font-size: var(--uw-text-xs);
+  line-height: 1.55;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.uw-automation-card-plan,
+.uw-automation-card-state {
+  margin: 0;
+  color: var(--uw-text-tertiary);
+  font-size: var(--uw-text-xs);
+}
+
+.uw-automation-card-state {
+  margin-top: auto;
+}
+
+.uw-automation-skeleton {
+  gap: var(--uw-space-3);
+}
+
+.uw-automation-skeleton-line {
+  height: var(--uw-space-3);
+  border-radius: var(--uw-radius-sm);
+  background: var(--uw-bg-skeleton);
+}
+
+.uw-automation-skeleton-line.is-title {
+  width: 55%;
+  height: var(--uw-space-4);
+}
+
+.uw-automation-skeleton-line.is-short {
+  width: 40%;
+}
+
+.uw-automation-empty-actions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--uw-space-2);
+  align-items: center;
+}
+
+.uw-automation-deleted {
+  margin-top: var(--uw-space-6);
+  padding-top: var(--uw-space-4);
+  border-top: 1px solid var(--uw-border-divider);
+}
+
+.uw-automation-deleted-head {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--uw-text-secondary);
+  font: inherit;
+  font-size: var(--uw-text-sm);
+  cursor: pointer;
+}
+
+.uw-automation-deleted-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--uw-space-2);
+  margin: var(--uw-space-2) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.uw-automation-deleted-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--uw-space-3);
+  min-width: 0;
+}
+
+.uw-automation-deleted-name {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--uw-text-secondary);
+  font-size: var(--uw-text-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* —— 创建/编辑弹窗 —— */
+
+.uw-automation-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: var(--uw-space-4);
+}
+
+.uw-automation-plan {
+  display: flex;
+  flex-direction: column;
+  gap: var(--uw-space-3);
+}
+
+.uw-automation-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--uw-space-1);
+  min-width: 0;
+}
+
+.uw-automation-field-inline {
+  flex-direction: row;
+  align-items: center;
+  gap: var(--uw-space-2);
+}
+
+.uw-automation-field-label {
+  color: var(--uw-text-secondary);
+  font-size: var(--uw-text-sm);
+}
+
+.uw-automation-field-note {
+  margin: 0;
+  color: var(--uw-text-tertiary);
+  font-size: var(--uw-text-xs);
+}
+
+.uw-automation-dialog-error {
+  display: flex;
+  flex-direction: column;
+  gap: var(--uw-space-2);
+  margin: 0;
+  color: var(--uw-status-error-text);
+  font-size: var(--uw-text-sm);
+}
+
+/* —— 模板画廊 —— */
+
+.uw-automation-back {
+  display: flex;
+  align-items: center;
+  gap: var(--uw-space-2);
+}
+
+.uw-automation-template-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--uw-space-2);
+  width: 100%;
+  min-width: 0;
+  padding: var(--uw-space-4);
+  border: 1px solid var(--uw-border-subtle);
+  border-radius: var(--uw-radius-md);
+  background: var(--uw-bg-elevated);
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+  transition: border-color var(--uw-t-fast) var(--uw-ease);
+}
+
+.uw-automation-template-card:hover {
+  border-color: var(--uw-border-default);
+}
+
+.uw-automation-template-card:focus-visible {
+  outline: 2px solid var(--uw-action-ring);
+  outline-offset: 2px;
+}
+
+.uw-automation-template-icon {
+  display: inline-flex;
+  color: var(--uw-text-tertiary);
+  font-size: var(--uw-text-lg);
+}
+
+.uw-automation-template-title {
+  color: var(--uw-text-primary);
+  font-size: var(--uw-text-sm);
+  font-weight: 600;
+}
+
+.uw-automation-template-desc {
+  overflow: hidden;
+  color: var(--uw-text-secondary);
+  font-size: var(--uw-text-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* —— 执行记录抽屉 —— */
+
+.uw-automation-occurrence {
+  display: flex;
+  flex-direction: column;
+  gap: var(--uw-space-1);
+  padding: var(--uw-space-3) 0;
+  border-bottom: 1px solid var(--uw-border-divider);
+}
+
+.uw-automation-occurrence-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--uw-space-2);
+}
+
+.uw-automation-occurrence-status {
+  color: var(--uw-text-secondary);
+  font-size: var(--uw-text-sm);
+  font-weight: 600;
+}
+
+.uw-automation-occurrence-status.is-done {
+  color: var(--uw-status-success-text);
+}
+
+.uw-automation-occurrence-status.is-failed {
+  color: var(--uw-status-error-text);
+}
+
+.uw-automation-occurrence-status.is-missed {
+  color: var(--uw-status-warning-text);
+}
+
+.uw-automation-occurrence-status.is-running,
+.uw-automation-occurrence-status.is-pending {
+  color: var(--uw-status-info-text);
+}
+
+.uw-automation-occurrence-time {
+  color: var(--uw-text-tertiary);
+  font-size: var(--uw-text-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.uw-automation-occurrence-line {
+  margin: 0;
+  color: var(--uw-text-secondary);
+  font-size: var(--uw-text-xs);
+  line-height: 1.55;
+}
+
+.uw-automation-occurrence-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--uw-space-2);
+  margin-top: var(--uw-space-1);
+}

@@ -51,9 +51,10 @@
   color: var(--uw-text-primary);
   line-height: 1.2;
 }
-/* 新建任务＝普通导航行＋对话气泡加号图标＋快捷键提示（client-ui §2；去实底大按钮）；高亮随侧栏统一内缩 */
-.uw-newchat {
-  margin: 0 var(--uw-sidebar-gutter) var(--uw-space-3);
+/* 侧栏动作行（新建任务、定时任务）＝普通导航行＋线性图标（client-ui §2；去实底大按钮）；
+   高亮随侧栏统一内缩；两行均为动作钮，无常驻选中态（2026-11-30 裁定） */
+.uw-newchat,
+.uw-automations {
   height: 32px;
   flex: none;
   display: flex;
@@ -70,16 +71,24 @@
   cursor: pointer;
   transition: background var(--uw-t-fast) var(--uw-ease), color var(--uw-t-fast) var(--uw-ease);
 }
-.uw-newchat:hover {
+.uw-newchat {
+  margin: 0 var(--uw-sidebar-gutter) 0;
+}
+.uw-automations {
+  margin: 0 var(--uw-sidebar-gutter) var(--uw-space-3);
+}
+.uw-newchat:hover,
+.uw-automations:hover {
   background: var(--uw-nav-item-bg);
   color: var(--uw-text-primary);
 }
-/* 常驻选中态已废除（2026-11-30 裁定）：新建任务是动作钮，不随当前路由呈选中 */
-.uw-newchat > svg {
+.uw-newchat > svg,
+.uw-automations > svg {
   width: var(--uw-text-md);
   height: var(--uw-text-md);
 }
-.uw-newchat-label {
+.uw-newchat-label,
+.uw-automations-label {
   flex: 1;
   min-width: 0;
   white-space: nowrap;

@@ -356,12 +356,21 @@ const auditFunction = `() => {
       iconTitleGap: Number((workspaceName.getBoundingClientRect().left - workspacePlate.getBoundingClientRect().right).toFixed(2)),
     });
   }
-  // 其余可选行的高亮内缩：新会话、账户行
-  for (const [kind, selector] of [["new-chat", ".uw-newchat"], ["account", ".uw-account-trigger"]]) {
+  // 其余可选行的高亮内缩与行几何：新会话、定时任务、账户行
+  for (const [kind, selector] of [["new-chat", ".uw-newchat"], ["automation", ".uw-automations"], ["account", ".uw-account-trigger"]]) {
     const element = Array.from(document.querySelectorAll(selector)).find(visible);
     if (!element) continue;
     const rect = element.getBoundingClientRect();
-    geometry.push({ kind: \`highlight-\${kind}\`, highlightLeft: fromLeft(rect), highlightRight: fromRight(rect) });
+    const icon = element.querySelector("svg")?.getBoundingClientRect();
+    const label = element.querySelector(".uw-newchat-label, .uw-automations-label")?.getBoundingClientRect();
+    geometry.push({
+      kind: \`highlight-\${kind}\`,
+      highlightLeft: fromLeft(rect),
+      highlightRight: fromRight(rect),
+      height: Number(rect.height.toFixed(2)),
+      iconLineX: icon ? fromLeft(icon) : null,
+      textLineX: label ? fromLeft(label) : null,
+    });
   }
   // 底部导航与账户行：分割线在导航上方；两者之间只留白不画线（设置页无导航，账户行上方保留线）
   const bottomNav = document.querySelector(".uw-nav");
@@ -738,11 +747,19 @@ try {
     for (const item of result.audit.geometry) {
       // 高亮内缩：所有可选行左右各留 gutter（补充计划 S5）；
       // 账户触发钮右侧还有用量钮与设置钮，只校验与其它行共用的左缘
-      const insetKinds = ["session-row", "nav-row", "group-title", "highlight-new-chat"];
+      const insetKinds = ["session-row", "nav-row", "group-title", "highlight-new-chat", "highlight-automation"];
       if (insetKinds.includes(item.kind)) {
         if (item.highlightLeft !== 8 || item.highlightRight !== 8) failures.push(`${result.route}: ${item.kind} 高亮内缩 ${item.highlightLeft}/${item.highlightRight} ≠ 8`);
       } else if (item.kind === "highlight-account" && item.highlightLeft !== 8) {
         failures.push(`${result.route}: 账户行高亮左缘 ${item.highlightLeft} ≠ 8`);
+      }
+      // 侧栏动作行（新建任务、定时任务）：行高 32，图标线 20、文字线 44
+      if (item.kind === "highlight-new-chat" || item.kind === "highlight-automation") {
+        if (item.height !== 32) failures.push(`${result.route}: ${item.kind} 行高 ${item.height} ≠ 32`);
+        if (item.iconLineX !== 20) failures.push(`${result.route}: ${item.kind} 图标线 ${item.iconLineX} ≠ 20`);
+        if (item.textLineX !== null && item.textLineX !== 44) {
+          failures.push(`${result.route}: ${item.kind} 文字线 ${item.textLineX} ≠ 44`);
+        }
       }
       if (item.kind === "session-row") {
         if (item.height !== 28) failures.push(`${result.route}: 会话行高 ${item.height} ≠ 28`);

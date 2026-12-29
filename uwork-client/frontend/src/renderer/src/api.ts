@@ -759,11 +759,103 @@ interface UworkBridge {
     openDocExternally: (payload: KbDocRef) => Promise<AuthCallResult>;
     listSpaces: (kbId: string) => Promise<AuthCallResult>;
   };
+  // 定时任务域（内核 /v1/automation 面；§10.10 端点契约）
+  automation: {
+    list: (includeDeleted?: boolean) => Promise<AuthCallResult>;
+    create: (payload: AutomationCreateInput) => Promise<AuthCallResult>;
+    update: (payload: AutomationUpdateInput) => Promise<AuthCallResult>;
+    remove: (taskId: string) => Promise<AuthCallResult>;
+    occurrences: (payload: { task_id: string; limit?: number; offset?: number }) => Promise<AuthCallResult>;
+    rerun: (payload: { task_id: string; occurrence_id: string; idempotency_id: string }) => Promise<AuthCallResult>;
+    templates: () => Promise<AuthCallResult>;
+  };
 }
 
 /** 知识库卡片视图（内核 GET /v1/kb）。 */
 export interface KbListResult {
   kbs: KbCard[];
+}
+
+/** 自动任务计划三型（§10.2；界面只显示 schedule_text，不显示本结构）。 */
+export type AutomationSchedule =
+  | { type: "once"; at: string }
+  | { type: "interval"; every_seconds: number }
+  | { type: "calendar"; cron: string; timezone?: string };
+
+/** 任务定义视图（§10.10；已删除任务同形，由墓碑分区只读展示）。 */
+export interface AutomationTaskView {
+  id: string;
+  name: string;
+  prompt: string;
+  schedule: AutomationSchedule | null;
+  schedule_text: string;
+  space_id: string;
+  enabled: boolean;
+  revision: number;
+  next_due_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AutomationCreateInput {
+  name: string;
+  prompt: string;
+  schedule: AutomationSchedule;
+  space_id: string;
+  enabled?: boolean;
+  source?: "blank" | "template" | "conversation";
+}
+
+export interface AutomationUpdateInput {
+  task_id: string;
+  name?: string;
+  prompt?: string;
+  schedule?: AutomationSchedule;
+  space_id?: string;
+  enabled?: boolean;
+}
+
+export type AutomationOccurrenceStatus = "pending" | "running" | "done" | "failed" | "missed";
+
+/** 执行报告（§10.7；不含工具调用原文）。 */
+export interface AutomationReportView {
+  status?: string;
+  partial_due_to_credit?: boolean;
+  planned_at?: string;
+  started_at?: string;
+  finished_at?: string;
+  queued_ms?: number;
+  credits_consumed?: number;
+  failure_reason?: string;
+  summary?: string;
+  rerun_of?: string | null;
+}
+
+/** 执行记录视图（§10.10；不含触发键与指令快照）。 */
+export interface AutomationOccurrenceView {
+  id: string;
+  trigger_type: string;
+  planned_at: string;
+  started_at: string | null;
+  finished_at: string | null;
+  status: AutomationOccurrenceStatus;
+  session_id: string | null;
+  rerun_of: string | null;
+  missed_count: number;
+  covered_from: string | null;
+  covered_through: string | null;
+  report: AutomationReportView | null;
+}
+
+/** 内置模板视图（§10.10；default_schedule 为空表示单次模板需用户选择时间）。 */
+export interface AutomationTemplateView {
+  id: string;
+  title: string;
+  description: string;
+  icon: string;
+  default_schedule: AutomationSchedule | null;
+  default_schedule_text: string;
+  default_prompt: string;
 }
 
 /** 侧栏会话行视图（内核 GET /v1/chat/sessions 聚合＋main composeSidebar；

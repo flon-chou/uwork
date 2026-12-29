@@ -28,6 +28,8 @@ import { registerCapabilitiesSecretsIpc } from "./capabilities-secrets";
 import { loadDeviceSettings, setDocumentsDirectoryProvider } from "./settings";
 // 阶段 5 M-4 收口：本地知识库 IPC（内核 /v1/kb 面）
 import { registerKbIpc } from "./kb";
+// 定时任务 IPC（内核 /v1/automation 面）
+import { registerAutomationIpc } from "./automation";
 import { registerKbDocIpc } from "./kb-docs";
 // 阶段 5 T-d08：应用内更新（策略层＋安装链挂接）
 import { registerUpdaterIpc, scheduleUpdateChecks } from "./updater-ipc";
@@ -238,6 +240,8 @@ async function bootstrap(): Promise<void> {
   // 阶段 5 M-4 收口：本地知识库 IPC（内核 /v1/kb 票据通道）
   registerKbIpc();
   registerKbDocIpc();
+  // 定时任务 IPC（内核 /v1/automation 票据通道）
+  registerAutomationIpc();
   // 阶段 5 T-d08：更新 IPC＋启动延迟/每日检查调度
   registerUpdaterIpc(quitGate);
   scheduleUpdateChecks();

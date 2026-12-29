@@ -24,6 +24,7 @@ import { SettingsNav } from "./SettingsNav";
 import { shortcutHintText } from "./settings/SettingsLayout";
 import { UsagePopover } from "./UsagePopover";
 import { IconSidebarPanelFilled, IconSidebarPanelOutline } from "./ui/SidebarPanelIcon";
+import { IconClock } from "./ui/ClockIcon";
 import { IconNewTask } from "./ui/NewTaskIcon";
 import "./shell.css";
 
@@ -256,6 +257,12 @@ export function AppShell({ children }: { children: ReactNode }) {
               {!collapsed && taskNewHint !== null && (
                 <span className="uw-newchat-key" aria-hidden="true">{taskNewHint}</span>
               )}
+            </button>
+            {/* 定时任务入口：与「新建任务」同款动作行，无常驻选中态（client-ui §2） */}
+            <button type="button" className="uw-automations"
+              onClick={() => navigate("/automations")} title="定时任务">
+              <IconClock />
+              {!collapsed && <span className="uw-automations-label">定时任务</span>}
             </button>
             <SessionTree collapsed={collapsed} />
             <nav className="uw-nav" aria-label="主导航">

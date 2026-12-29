@@ -598,6 +598,32 @@ const api = {
     listSpaces: (kbId: string) =>
       ipcRenderer.invoke("kb:listSpaces", { kb_id: kbId }),
   },
+  // 定时任务域（内核 /v1/automation 面；票据通道）
+  automation: {
+    list: (includeDeleted?: boolean) => ipcRenderer.invoke("automation:list", includeDeleted === true),
+    create: (payload: {
+      name: string;
+      prompt: string;
+      schedule: unknown;
+      space_id: string;
+      enabled?: boolean;
+      source?: string;
+    }) => ipcRenderer.invoke("automation:create", payload),
+    update: (payload: {
+      task_id: string;
+      name?: string;
+      prompt?: string;
+      schedule?: unknown;
+      space_id?: string;
+      enabled?: boolean;
+    }) => ipcRenderer.invoke("automation:update", payload),
+    remove: (taskId: string) => ipcRenderer.invoke("automation:remove", taskId),
+    occurrences: (payload: { task_id: string; limit?: number; offset?: number }) =>
+      ipcRenderer.invoke("automation:occurrences", payload),
+    rerun: (payload: { task_id: string; occurrence_id: string; idempotency_id: string }) =>
+      ipcRenderer.invoke("automation:rerun", payload),
+    templates: () => ipcRenderer.invoke("automation:templates"),
+  },
 };
 
 export type UworkApi = typeof api;

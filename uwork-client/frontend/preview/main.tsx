@@ -1605,6 +1605,58 @@ const stub = {
     previewDoc: () => Promise.resolve({ url: "uwork-kb-doc://doc/kb1/doc-1?session=preview", expires_at: "2030-01-01T00:00:00Z" }),
     openDocExternally: () => ok({ ok: true }),
   },
+  // 定时任务域（内核 /v1/automation 面；走查种子数据）
+  automation: {
+    list: (includeDeleted?: boolean) => ok({
+      tasks: includeDeleted === true
+        ? [{
+          id: "task-deleted", name: "已删除的周报", prompt: "请整理本周完成事项与下周计划。",
+          schedule: { type: "calendar", cron: "0 17 * * 5" }, schedule_text: "每周周五 17:00",
+          space_id: "sp-normal-1", enabled: false, revision: 2, next_due_at: null,
+          created_at: "2026-12-20T09:00:00Z", updated_at: "2026-12-28T09:00:00Z",
+        }]
+        : [{
+          id: "task-news", name: "每日 AI 新闻推送", prompt: "请汇总过去 24 小时内人工智能行业的重要新闻，整理成 5 条要点。",
+          schedule: { type: "calendar", cron: "0 9 * * *" }, schedule_text: "每天 09:00",
+          space_id: "sp-normal-1", enabled: true, revision: 1, next_due_at: "2026-12-31T01:00:00Z",
+          created_at: "2026-12-24T09:00:00Z", updated_at: "2026-12-24T09:00:00Z",
+        }, {
+          id: "task-report", name: "每周工作周报", prompt: "请根据我本周在工作空间里的文档和记录整理一份工作周报。",
+          schedule: { type: "calendar", cron: "0 17 * * 5" }, schedule_text: "每周周五 17:00",
+          space_id: "sp-normal-1", enabled: false, revision: 1, next_due_at: null,
+          created_at: "2026-12-25T09:00:00Z", updated_at: "2026-12-25T09:00:00Z",
+        }],
+    }),
+    create: () => ok({}),
+    update: () => ok({}),
+    remove: () => Promise.resolve({ status: 204, body: {} }),
+    occurrences: () => ok({
+      occurrences: [
+        {
+          id: "occ-1", trigger_type: "scheduled", planned_at: "2026-12-30T01:00:00Z",
+          started_at: "2026-12-30T01:00:05Z", finished_at: "2026-12-30T01:01:25Z",
+          status: "done", session_id: "sess-preview", rerun_of: null, missed_count: 0,
+          covered_from: null, covered_through: null,
+          report: { status: "done", queued_ms: 5000, credits_consumed: 12, summary: "已汇总 5 条要点" },
+        },
+        {
+          id: "occ-2", trigger_type: "reconciliation", planned_at: "2026-12-29T01:00:00Z",
+          started_at: null, finished_at: null, status: "missed", session_id: null,
+          rerun_of: null, missed_count: 2, covered_from: "2026-12-28T01:00:00Z",
+          covered_through: "2026-12-29T01:00:00Z", report: null,
+        },
+      ],
+      total: 2,
+    }),
+    rerun: () => ok({}),
+    templates: () => ok({
+      templates: [
+        { id: "daily-ai-news", title: "每日 AI 新闻推送", description: "每天早上汇总人工智能行业要闻", icon: "news", default_schedule: { type: "calendar", cron: "0 9 * * *" }, default_schedule_text: "每天 09:00", default_prompt: "请汇总过去 24 小时内人工智能行业的重要新闻。" },
+        { id: "weekly-work-report", title: "每周工作周报", description: "每周五整理本周工作周报", icon: "doc", default_schedule: { type: "calendar", cron: "0 17 * * 5" }, default_schedule_text: "每周周五 17:00", default_prompt: "请整理一份本周工作周报。" },
+        { id: "health-checkup", title: "体检预约提醒", description: "提醒我预约年度体检", icon: "hospital", default_schedule: null, default_schedule_text: "", default_prompt: "请提醒我预约年度体检。" },
+      ],
+    }),
+  },
 };
 
 (window as unknown as { uwork: unknown }).uwork = stub;

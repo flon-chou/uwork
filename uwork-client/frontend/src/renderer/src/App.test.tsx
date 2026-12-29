@@ -197,6 +197,16 @@ const uworkStub: Window["uwork"] = {
     uninstall: () => ok({}),
     versionCheck: () => ok({}),
   },
+  // 定时任务域（内核 /v1/automation 面；空态 stub 补形）
+  automation: {
+    list: () => ok({ tasks: [] }),
+    create: () => ok({}),
+    update: () => ok({}),
+    remove: () => ok({}),
+    occurrences: () => ok({ occurrences: [], total: 0 }),
+    rerun: () => ok({}),
+    templates: () => ok({ templates: [] }),
+  },
 };
 
 describe("App 冒烟", () => {

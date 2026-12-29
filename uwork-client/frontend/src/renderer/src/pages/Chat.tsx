@@ -90,6 +90,8 @@ function mergeAttachments(prev: AttachmentView[], incoming: AttachmentView[]): A
 interface DraftContext {
   spaceId?: string;
   modelId?: string;
+  /** 草稿预填文本（只填入不发送；如「在对话中创建」的引导语）。 */
+  draftText?: string;
 }
 
 /** 等待名额的决定保存：完整卡片身份＋发起会话/代际（切会话或终态后迟到结果与重试作废）。 */
@@ -349,7 +351,7 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
     const draft = (location.state ?? {}) as DraftContext;
     setSpaceId(typeof draft.spaceId === "string" ? draft.spaceId : null);
     setDraftContextModel(typeof draft.modelId === "string" ? draft.modelId : null);
-    setValue("");
+    setValue(typeof draft.draftText === "string" ? draft.draftText : "");
     setEditTarget(null);
   }, [location.key, sessionId]);
 

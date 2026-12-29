@@ -558,3 +558,23 @@ describe("AppShell 侧栏首帧缓存（T13/C2）", () => {
     window.localStorage.removeItem("uw-sidebar-collapsed");
   });
 });
+
+describe("定时任务入口（client-ui §2）", () => {
+  it.each(["/", "/chat", "/automations"])("%s 渲染定时任务行且无常驻选中态", async (route) => {
+    renderShell(route);
+    const entry = await screen.findByRole("button", { name: "定时任务" });
+    expect(entry).not.toHaveClass("uw-automations-current");
+  });
+
+  it("点击进入定时任务页", async () => {
+    renderShell();
+    await userEvent.click(await screen.findByRole("button", { name: "定时任务" }));
+    await waitFor(() => expect(screen.getByTestId("location")).toHaveTextContent("/automations"));
+  });
+
+  it("设置页不渲染定时任务入口", async () => {
+    renderShell("/settings/models");
+    expect(await screen.findByRole("navigation", { name: "设置导航" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "定时任务" })).toBeNull();
+  });
+});

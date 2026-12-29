@@ -115,7 +115,7 @@ describe("SidebarLayout 侧栏几何契约（对齐线 20/44、统一内缩）",
     expect(tokens).toContain("--uw-sidebar-gutter: 8px");
     expect(tokens).toContain("--uw-sidebar-row-inline: calc(var(--uw-sidebar-icon-line) - var(--uw-sidebar-gutter))");
     const css = shellCss();
-    for (const selector of ["\\.uw-newchat", "\\.uw-tree", "\\.uw-nav", "\\.uw-side-foot", "\\.uw-settings-nav"]) {
+    for (const selector of ["\\.uw-newchat", "\\.uw-automations", "\\.uw-tree", "\\.uw-nav", "\\.uw-side-foot", "\\.uw-settings-nav"]) {
       expect(css, selector).toMatch(new RegExp(`${selector}\\s*\\{[^}]*var\\(--uw-sidebar-gutter\\)`, "s"));
     }
     expect(css).not.toMatch(/\.uw-foot-settings\s*\{[^}]*margin-inline-end/s);
@@ -370,6 +370,18 @@ describe("SidebarLayout 长列表默认收起（更多/收起）", () => {
     expect(css).toMatch(/\.uw-tree \.ant-conversations \.ant-conversations-item\s*\{[^}]*min-height:\s*28px/s);
     expect(css).toMatch(/\.uw-tree \.ant-conversations \.ant-conversations-list\s*\{[^}]*gap:\s*2px/s);
     expect(css).toMatch(/\.uw-tree \.ant-conversations \.ant-conversations-item\.uw-tree-more-row,\s*\.uw-tree \.ant-conversations \.ant-conversations-item\.uw-tree-more-row:hover\s*\{[^}]*background:\s*transparent/s);
+  });
+});
+
+describe("SidebarLayout 定时任务入口（client-ui §2）", () => {
+  it("与新建任务同款普通行：行高 32、字号 14、同对齐线与内缩，无常驻选中态", () => {
+    const css = shellCss();
+    expect(css).toMatch(/\.uw-newchat,\s*\.uw-automations\s*\{[^}]*height:\s*32px/s);
+    expect(css).toMatch(/\.uw-newchat,\s*\.uw-automations\s*\{[^}]*font-size:\s*var\(--uw-text-base\)/s);
+    expect(css).toMatch(/\.uw-newchat,\s*\.uw-automations\s*\{[^}]*padding:\s*0 var\(--uw-sidebar-row-inline\)/s);
+    expect(css).toMatch(/\.uw-automations\s*\{[^}]*margin:\s*0 var\(--uw-sidebar-gutter\)/s);
+    // 动作钮不随当前路由呈选中：CSS 中不存在定时任务的选中态类
+    expect(css).not.toMatch(/uw-automations-current/);
   });
 });
 

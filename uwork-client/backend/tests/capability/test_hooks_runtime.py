@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import os
 import shutil
 import sys
 from pathlib import Path
@@ -23,6 +22,7 @@ from uwork_kernel.capability.hooks_runtime import (
     HookBinding,
     HookInvocation,
     HookSandboxUnavailable,
+    hook_env,
     merge_hook_results,
     run_hook,
 )
@@ -66,7 +66,7 @@ def _event(name: str) -> dict[str, Any]:
     }
 
 
-async def test_run_hook_stdin_single_json_and_env_closed(tmp_path: Path) -> None:
+async def test_run_hook_stdin_single_json_and_cwd_plugin_root(tmp_path: Path) -> None:
     plugin = tmp_path / "plugin"
     plugin.mkdir()
     data = tmp_path / "plugin-data"
@@ -77,20 +77,10 @@ async def test_run_hook_stdin_single_json_and_env_closed(tmp_path: Path) -> None
         'pwd > "$PLUGIN_DATA/cwd.txt"\n'
         'printf \'{"additional_context":"ok"}\'\n',
     )
-    monkeypatch_env = {"SECRET_TOKEN": "do-not-leak"}
-    old = {k: os.environ.get(k) for k in monkeypatch_env}
-    os.environ.update(monkeypatch_env)
-    try:
-        event = _event("SessionStart")
-        result = await run_hook(
-            Handler(command=cmd), event, plugin, data, runner=local_runner
-        )
-    finally:
-        for key, value in old.items():
-            if value is None:
-                os.environ.pop(key, None)
-            else:
-                os.environ[key] = value
+    event = _event("SessionStart")
+    result = await run_hook(
+        Handler(command=cmd), event, plugin, data, runner=local_runner
+    )
     assert result.ok and result.decision == {"additional_context": "ok"}
     raw = (data / "stdin.json").read_text(encoding="utf-8")
     assert json.loads(raw) == event
@@ -98,7 +88,27 @@ async def test_run_hook_stdin_single_json_and_env_closed(tmp_path: Path) -> None
     assert (data / "cwd.txt").read_text(encoding="utf-8").strip() == str(plugin.resolve())
 
 
-async def test_plugin_env_injected_whitelist_and_args_expanded(tmp_path: Path) -> None:
+def test_hook_env_inherits_parent_and_scrubs_credentials(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("UWORK_GATEWAY_TOKEN", "secret-token")
+    monkeypatch.setenv("UWORK_KERNEL_SECRET", "secret-key")
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+    monkeypatch.setenv("MY_TOOL_VAR", "keep-me")
+    env = hook_env("/root", "/data", ("PLUGIN_ROOT", "PLUGIN_DATA"))
+    assert "UWORK_GATEWAY_TOKEN" not in env
+    assert "UWORK_KERNEL_SECRET" not in env
+    assert env["PATH"] == "/usr/bin:/bin"
+    assert env["MY_TOOL_VAR"] == "keep-me"
+    assert env["PLUGIN_ROOT"] == "/root"
+    assert env["PLUGIN_DATA"] == "/data"
+    assert env["HOME"] == "/data"
+    assert env["TMPDIR"] == "/data"
+
+
+async def test_plugin_env_injected_inherits_parent_and_args_expanded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     plugin = tmp_path / "plugin"
     plugin.mkdir()
     data = tmp_path / "data"
@@ -107,26 +117,23 @@ async def test_plugin_env_injected_whitelist_and_args_expanded(tmp_path: Path) -
         "env",
         'cat > /dev/null\n'
         'printf \'{"additional_context":"%s|%s|%s|%s"}\' '
-        '"$PLUGIN_ROOT" "$PLUGIN_DATA" "$1" "${SECRET_TOKEN-unset}"\n',
+        '"$PLUGIN_ROOT" "$PLUGIN_DATA" "$1" "${MY_TOOL_VAR-unset}"\n',
     )
-    os.environ["SECRET_TOKEN"] = "leak"
-    try:
-        result = await run_hook(
-            Handler(command=cmd, args=("${PLUGIN_ROOT}/a",)),
-            _event("SessionStart"),
-            plugin,
-            data,
-            runner=local_runner,
-        )
-    finally:
-        os.environ.pop("SECRET_TOKEN", None)
+    monkeypatch.setenv("MY_TOOL_VAR", "keep-me")
+    result = await run_hook(
+        Handler(command=cmd, args=("${PLUGIN_ROOT}/a",)),
+        _event("SessionStart"),
+        plugin,
+        data,
+        runner=local_runner,
+    )
     assert result.ok
     context = result.decision["additional_context"]
     parts = context.split("|")
     assert parts[0] == str(plugin.resolve())
     assert parts[1] == str(data.resolve())
     assert parts[2] == f"{plugin.resolve()}/a"
-    assert parts[3] == "unset"
+    assert parts[3] == "keep-me"
 
 
 @pytest.mark.parametrize("output", ["", "   \n\t "])

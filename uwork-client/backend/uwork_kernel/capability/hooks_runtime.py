@@ -1,7 +1,8 @@
 """hooks 子进程执行契约与结果合并（§3.20.8）。
 
 每次调用新进程、cwd 插件根、stdin 单 JSON 后关闭、stdout 空或单对象（{} 非法）、
-非零/超时/超限即失败且不产出结果；PLUGIN_ROOT/PLUGIN_DATA 经白名单环境注入。
+非零/超时/超限即失败且不产出结果；环境继承父进程并 scrub 内核凭证键，HOME/TMPDIR
+指向数据位，PLUGIN_ROOT/PLUGIN_DATA 注入。
 """
 
 from __future__ import annotations
@@ -30,7 +31,7 @@ from uwork_kernel.platform.errors import CodeMessageError
 
 HOOK_TIMEOUT_SECONDS = 30.0
 MAX_HOOK_OUTPUT_BYTES = 1024 * 1024
-_BASE_ENV_KEYS = ("PATH", "LANG", "LC_ALL", "TZ")
+_SCRUB_ENV_KEYS = frozenset({"UWORK_GATEWAY_TOKEN", "UWORK_KERNEL_SECRET"})
 _ENV_OUTPUT_KEYS = {
     "SessionStart": frozenset({"additional_context"}),
     "PostToolUse": frozenset({"additional_context"}),
@@ -100,13 +101,8 @@ def hook_env(
     plugin_data: str,
     var_names: tuple[str, str] = ("PLUGIN_ROOT", "PLUGIN_DATA"),
 ) -> dict[str, str]:
-    """白名单环境：仅基础运行变量＋根/数据变量，HOME/TMPDIR 指向数据位。"""
-    env: dict[str, str] = {}
-    for key in _BASE_ENV_KEYS:
-        value = os.environ.get(key)
-        if value:
-            env[key] = value
-    env.setdefault("PATH", "/usr/bin:/bin")
+    # 继承父环境使 hook 可用用户工具链；scrub 内核凭证防泄漏（ADR-047）
+    env = {k: v for k, v in os.environ.items() if k not in _SCRUB_ENV_KEYS}
     env["HOME"] = plugin_data
     env["TMPDIR"] = plugin_data
     env[var_names[0]] = plugin_root

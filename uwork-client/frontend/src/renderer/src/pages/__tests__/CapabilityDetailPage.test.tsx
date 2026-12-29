@@ -146,7 +146,10 @@ describe("能力详情整页", () => {
     stubBridge({ marketItems: [marketSkill] });
     renderDetail("skill", "skillaaaa222");
     await screen.findAllByText("公文著录技能");
-    await userEvent.click(screen.getByRole("button", { name: /安\s*装/ }));
+    const installButton = screen.getByRole("button", { name: /安\s*装/ });
+    expect(installButton).toHaveClass("ant-btn-sm");
+    expect(installButton.querySelector(".anticon-download")).not.toBeNull();
+    await userEvent.click(installButton);
     await waitFor(() => expect(install).toHaveBeenCalledWith({
       capability_id: "skillaaaa222",
       version: "1.2.0",

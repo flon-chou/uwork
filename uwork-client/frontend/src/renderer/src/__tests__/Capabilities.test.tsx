@@ -3,6 +3,8 @@
 // 行内动作矩阵（安装／更新／已安装／组织未授权）、安装 IPC 编排。
 // 说明：「最新上架」与分类分区存在条目重叠（参考版式同），断言按出现次数取多元素查询。
 
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, useLocation } from "react-router";
@@ -96,6 +98,7 @@ const uworkStub = {
       installCalls.push(item);
       return ok({ capability_id: item.capability_id, status: "installed" });
     },
+    custom: () => ok({ capability_id: "connaaaaa222" }),
     uninstall: () => ok({}),
     setEnabled: () => ok({}),
     iconDataUrl: () => Promise.resolve(null),
@@ -164,12 +167,29 @@ describe("能力市场发现页", () => {
     expect(screen.queryByText(/能力来自能力市场/)).not.toBeInTheDocument();
   });
 
-  it("添加动作深链到我的能力导入入口", async () => {
+  it("添加动作按 kind 分流：插件/技能深链导入并预选 kind", async () => {
     vi.stubGlobal("uwork", uworkStub);
     renderCapabilities();
     await screen.findAllByText("政务场景包");
     fireEvent.click(screen.getByRole("button", { name: /添\s*加插件/ }));
-    expect(screen.getByTestId("current-path")).toHaveTextContent("/settings/capabilities?import=1");
+    expect(screen.getByTestId("current-path"))
+      .toHaveTextContent("/settings/capabilities?import=1&kind=plugin");
+
+    fireEvent.click(screen.getByRole("tab", { name: "技能" }));
+    await screen.findAllByText("公文著录技能");
+    fireEvent.click(screen.getByRole("button", { name: /添\s*加技能/ }));
+    expect(screen.getByTestId("current-path"))
+      .toHaveTextContent("/settings/capabilities?import=1&kind=skill");
+  });
+
+  it("连接器添加动作打开手动 MCP 注册表单", async () => {
+    vi.stubGlobal("uwork", uworkStub);
+    renderCapabilities();
+    fireEvent.click(screen.getByRole("tab", { name: "连接器" }));
+    await screen.findAllByText("文档解析连接器");
+    fireEvent.click(screen.getByRole("button", { name: /添\s*加连接器/ }));
+    expect(await screen.findByRole("dialog", { name: "注册连接器" })).toBeInTheDocument();
+    expect(screen.getByLabelText("展示名称")).toBeInTheDocument();
   });
 
   it("分类 chips 按分类筛选分区", async () => {
@@ -193,6 +213,7 @@ describe("能力市场发现页", () => {
     expect(screen.getAllByText("已安装").length).toBeGreaterThan(0);
     const updateButton = screen.getAllByRole("button", { name: /更\s*新/ })[0];
     expect(updateButton).toBeInTheDocument();
+    expect(updateButton).toHaveClass("ant-btn-sm", "ant-btn-text");
     fireEvent.click(updateButton);
     await waitFor(() => expect(installCalls).toHaveLength(1));
     expect(installCalls[0]).toEqual({
@@ -210,6 +231,11 @@ describe("能力市场发现页", () => {
     const installButtons = screen.getAllByRole("button", { name: /^安\s*装$/ });
     expect(installButtons.length).toBeGreaterThan(0);
     expect(installButtons.some((button) => button.hasAttribute("disabled"))).toBe(true);
+    // 卡片安装按钮统一行内小尺寸＋下载图标（禁用态同样）
+    for (const button of installButtons) {
+      expect(button).toHaveClass("ant-btn-sm", "ant-btn-text");
+      expect(button.querySelector(".anticon-download")).not.toBeNull();
+    }
   });
 
   it("搜索按名称与说明过滤并给清除动作", async () => {
@@ -229,6 +255,50 @@ describe("能力市场发现页", () => {
     expect(await screen.findByText("没有匹配的能力")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "清除搜索" }));
     expect((await screen.findAllByText("公文著录技能")).length).toBeGreaterThan(0);
+  });
+
+  it("插件/连接器空分类（分类字典为空）时条目收敛未分类平铺，不单列最新上架", async () => {
+    vi.stubGlobal("uwork", {
+      ...uworkStub,
+      capabilities: {
+        ...uworkStub.capabilities,
+        market: (kind: string) => {
+          marketCalls.push(kind);
+          return ok({
+            items: [marketItem("connaaaaa222", "connector", "文档解析连接器", {
+              category_code: "legacy-category",
+            })],
+          });
+        },
+        marketCategories: () => ok({ categories: [] }),
+      },
+    } as unknown as Window["uwork"]);
+    renderCapabilities();
+    fireEvent.click(screen.getByRole("tab", { name: "连接器" }));
+    expect((await screen.findAllByText("文档解析连接器")).length).toBeGreaterThan(0);
+    expect(screen.queryByRole("heading", { name: "最新上架" })).not.toBeInTheDocument();
+    expect(screen.queryByText("未分类")).not.toBeInTheDocument();
+    expect(screen.queryByRole("group", { name: "按分类筛选" })).not.toBeInTheDocument();
+  });
+
+  it("类型 Tab 等宽（固定宽 token 单源）且分区 token 有定义", async () => {
+    vi.stubGlobal("uwork", uworkStub);
+    renderCapabilities();
+    await screen.findAllByText("政务场景包");
+    expect(screen.getAllByRole("tab")).toHaveLength(3);
+    const recipes = readFileSync(
+      path.join(process.cwd(), "src/renderer/src/theme/recipes.css"),
+      "utf8",
+    );
+    const tokens = readFileSync(
+      path.join(process.cwd(), "src/renderer/src/theme/tokens.css"),
+      "utf8",
+    );
+    expect(tokens).toMatch(/--uw-market-tab-width:\s*\d+px;/);
+    expect(recipes).toMatch(
+      /\.uw-market-tab\s*\{[^}]*width:\s*var\(--uw-market-tab-width\)/s,
+    );
+    expect(tokens).toMatch(/--uw-space-5:\s*\d+px;/);
   });
 
   it("分区条数超过默认条数时给「查看更多」展开", async () => {

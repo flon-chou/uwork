@@ -3,7 +3,7 @@
 // 本机启停）＋正文（摘要＋内容预览＋版本历史）；顶部信息栏固定，正文区独立滚动。
 // 市场条目与本机已装条目同页呈现：市场条目给版本内容预览，本机独有条目（自定义导入）给本地安装内容。
 
-import { PlusOutlined } from "@ant-design/icons";
+import { DownloadOutlined } from "@ant-design/icons";
 import { XMarkdown } from "@ant-design/x-markdown";
 import { useQueryClient } from "@tanstack/react-query";
 import { App as AntdApp, Button, Segmented, Skeleton, Switch, Typography } from "antd";
@@ -538,7 +538,7 @@ function CapabilityDetailView() {
                   更新
                 </Button>
               ) : installedRow === undefined ? (
-                <Button type="primary" loading={installing} icon={<PlusOutlined aria-hidden />} onClick={() => void install()}>
+                <Button type="primary" size="small" loading={installing} icon={<DownloadOutlined aria-hidden />} onClick={() => void install()}>
                   安装
                 </Button>
               ) : (

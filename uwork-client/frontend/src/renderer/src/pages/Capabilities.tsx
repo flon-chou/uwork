@@ -2,7 +2,7 @@
 // 三类型 Tab ＋ Hero ＋ 分类 chips ＋ 分区行式列表（最新上架／各分类分区）＋「查看更多」；
 // 行内动作矩阵＝安装／更新／已安装／组织未授权；详情跳独立整页（/capabilities/:kind/:id）。
 
-import { PlusOutlined, ReloadOutlined, SearchOutlined } from "@ant-design/icons";
+import { DownloadOutlined, PlusOutlined, ReloadOutlined, SearchOutlined } from "@ant-design/icons";
 import { App as AntdApp, Button, Input, Skeleton } from "antd";
 import { useMemo, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
@@ -23,6 +23,7 @@ import {
 import { CapabilityAssetIcon, capabilityIconKey } from "../components/CapabilityIcon";
 import { CapabilityRow } from "../components/CapabilityRow";
 import { isUpdateAvailable } from "../format/capabilityVersion";
+import ConnectorRegisterModal from "./settings/ConnectorRegisterModal";
 
 export { capabilityIconKey };
 
@@ -84,6 +85,7 @@ function CapabilitiesView() {
   const [category, setCategory] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<string[]>([]);
   const [installing, setInstalling] = useState<string | null>(null);
+  const [registerOpen, setRegisterOpen] = useState(false);
   const market = useCapabilityMarket(kind);
   const categories = useCapabilityMarketCategories(kind);
   const installed = useInstalledCapabilities();
@@ -105,6 +107,12 @@ function CapabilitiesView() {
     if (code === null || code === undefined || code === "") return "未分类";
     return categoryRows.find((row) => row.code === code)?.label ?? code;
   };
+  // 分类字典为空（如插件／连接器无分类）或 category_code 未命中字典时收敛为未分类，
+  // 避免未分类条目只落「最新上架」导致的分区错位
+  const effectiveCategory = (code: string | null | undefined): string | null => {
+    if (code === null || code === undefined || code === "") return null;
+    return categoryRows.some((row) => row.code === code) ? code : null;
+  };
 
   const filtered = useMemo(() => items.filter((item) => {
     if (keyword === "") return true;
@@ -112,14 +120,14 @@ function CapabilitiesView() {
       item.display_name,
       item.summary ?? "",
       item.publisher,
-      labelOfCategory(item.category_code),
+      labelOfCategory(effectiveCategory(item.category_code)),
     ].join(" ").toLowerCase();
     return haystack.includes(keyword);
   }), [items, keyword, categoryRows]);
 
   const sections = useMemo<MarketSection[]>(() => {
     if (category !== null) {
-      const scoped = filtered.filter((item) => item.category_code === category);
+      const scoped = filtered.filter((item) => effectiveCategory(item.category_code) === category);
       return scoped.length === 0
         ? []
         : [{
@@ -131,22 +139,20 @@ function CapabilitiesView() {
     const result: MarketSection[] = [];
     // 最新上架只收已归类条目：未分类条目只进「未分类」分区，避免同一条目在两处分区重复
     const latest = [...filtered]
-      .filter((item) => item.category_code !== null && item.category_code !== undefined
-        && item.category_code !== "")
+      .filter((item) => effectiveCategory(item.category_code) !== null)
       .sort((left, right) => publishedAtOf(right).localeCompare(publishedAtOf(left)))
       .slice(0, SECTION_LIMIT);
     if (latest.length > 0) {
       result.push({ key: "latest", label: "最新上架", items: latest });
     }
     for (const row of categoryRows) {
-      const scoped = filtered.filter((item) => item.category_code === row.code);
+      const scoped = filtered.filter((item) => effectiveCategory(item.category_code) === row.code);
       if (scoped.length > 0) {
         result.push({ key: row.code, label: row.label, items: scoped });
       }
     }
     const uncategorized = filtered.filter(
-      (item) => item.category_code === null || item.category_code === undefined
-        || item.category_code === "");
+      (item) => effectiveCategory(item.category_code) === null);
     if (uncategorized.length > 0) {
       result.push({ key: "uncategorized", label: "未分类", items: uncategorized });
     }
@@ -196,13 +202,22 @@ function CapabilitiesView() {
     if (existing === undefined) {
       if (unauthorized(item.capability_id)) {
         return (
-          <Button size="small" disabled title="安装需组织管理员授权">安装</Button>
+          <Button
+            size="small"
+            type="text"
+            icon={<DownloadOutlined aria-hidden />}
+            disabled
+            title="安装需组织管理员授权"
+          >
+            安装
+          </Button>
         );
       }
       return (
         <Button
           size="small"
-          type="primary"
+          type="text"
+          icon={<DownloadOutlined aria-hidden />}
           loading={installing === item.capability_id}
           onClick={() => void install(item, false)}
         >
@@ -215,6 +230,7 @@ function CapabilitiesView() {
       return (
         <Button
           size="small"
+          type="text"
           loading={installing === item.capability_id}
           onClick={() => void install(item, true)}
         >
@@ -227,6 +243,13 @@ function CapabilitiesView() {
   };
 
   const keywordActive = keyword !== "";
+  const openAdd = () => {
+    if (kind === "connector") {
+      setRegisterOpen(true);
+      return;
+    }
+    navigate(`/settings/capabilities?import=1&kind=${kind}`);
+  };
   return (
     <div className="uw-page uw-market-page">
       <div className="uw-page-inner">
@@ -240,7 +263,7 @@ function CapabilitiesView() {
             <Button
               type="primary"
               icon={<PlusOutlined aria-hidden />}
-              onClick={() => navigate("/settings/capabilities?import=1")}
+              onClick={openAdd}
             >
               添加{kindMeta.label}
             </Button>
@@ -378,6 +401,11 @@ function CapabilitiesView() {
           </div>
         )}
       </div>
+      <ConnectorRegisterModal
+        open={registerOpen}
+        onClose={() => setRegisterOpen(false)}
+        onRegistered={() => { void installed.refetch(); }}
+      />
     </div>
   );
 }

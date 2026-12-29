@@ -104,12 +104,18 @@
 }
 
 .uw-market-tab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--uw-market-tab-width);
+  height: var(--uw-market-control-height);
   padding: 0;
   border: none;
   background: transparent;
   color: var(--uw-market-text-tertiary);
   font-size: var(--uw-market-tab-size);
   font-weight: 500;
+  white-space: nowrap;
   cursor: pointer;
 }
 

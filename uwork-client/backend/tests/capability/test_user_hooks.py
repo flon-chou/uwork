@@ -165,6 +165,34 @@ def test_load_skips_invalid_handler_fields() -> None:
     assert groups[0].handlers[0].command == "ok"
 
 
+def test_expanded_official_events_executable() -> None:
+    user_hooks.save_user_hooks(ACCOUNT, {"hooks": {
+        "PostToolUseFailure": [{"matcher": "Bash", "hooks": [
+            {"type": "command", "command": "echo fail"}]}],
+        "PermissionRequest": [{"matcher": "Write", "hooks": [
+            {"type": "command", "command": "echo ask"}]}],
+        "PreCompact": [{"hooks": [{"type": "command", "command": "echo pre"}]}],
+    }})
+    cfg = user_hooks.load_user_hooks(ACCOUNT)
+    assert cfg.events["PostToolUseFailure"][0].handlers[0].command == "echo fail"
+    assert cfg.events["PostToolUseFailure"][0].matcher.kind == "exact"
+    assert cfg.events["PermissionRequest"][0].matcher.kind == "exact"
+    assert cfg.events["PreCompact"][0].handlers[0].command == "echo pre"
+    assert cfg.skipped == ()
+
+
+def test_product_events_recognized_but_skipped() -> None:
+    user_hooks.save_user_hooks(ACCOUNT, {"hooks": {
+        "SessionEnd": [{"hooks": [{"type": "command", "command": "echo end"}]}],
+        "PreModelSwitch": [{"hooks": [{"type": "command", "command": "echo pre"}]}],
+        "PostModelSwitch": [{"hooks": [{"type": "command", "command": "echo post"}]}],
+    }})
+    cfg = user_hooks.load_user_hooks(ACCOUNT)
+    assert cfg.events == {}
+    assert set(cfg.skipped) == {
+        "event:SessionEnd", "event:PreModelSwitch", "event:PostModelSwitch"}
+
+
 def test_non_tool_event_matcher_ignored() -> None:
     """非工具事件 matcher 忽略：非法正则不拒保存、加载不跳过整组（§3.20.8）。"""
     user_hooks.save_user_hooks(ACCOUNT, {"hooks": {"SessionStart": [

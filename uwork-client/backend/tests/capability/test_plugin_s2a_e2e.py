@@ -25,7 +25,11 @@ from uwork_kernel.api.capabilities import build_cli_runtime_router
 from uwork_kernel.api.chat import build_chat_router
 from uwork_kernel.api.custom import build_custom_router
 from uwork_kernel.capability.assembly import AssemblyInput
-from uwork_kernel.capability.cli_runtime import CLI_CREDENTIAL_MISSING, CliRuntime
+from uwork_kernel.capability.cli_runtime import (
+    CLI_CREDENTIAL_MISSING,
+    CliRuntime,
+    cli_spawn_scope,
+)
 from uwork_kernel.capability.commands import list_command_catalog
 from uwork_kernel.capability.plugin_manifest import (
     PLUGIN_SCHEMA_1_1_0,
@@ -228,10 +232,9 @@ def test_s2a_plugin_e2e_install_command_cli_and_disable(
     )
     assert "你是审阅者" in rendered and '{"ok": true}' in rendered
 
-    # 4) CLI：缺凭证不注册；推送凭证后 registry＋env 注入；零明文落盘
+    # 4) CLI：缺凭证不注册；推送凭证后 registry＋按需启动载荷；零明文落盘
     store = ConnectorSecretStore()
-    cli_env_map: dict[str, str] = {}
-    runtime = CliRuntime(assembly, secret_fetch=store.fetch, env=cli_env_map)
+    runtime = CliRuntime(assembly, secret_fetch=store.fetch)
     missing = runtime.refresh()
     assert missing.entries[0].unavailable_code == CLI_CREDENTIAL_MISSING
     assert runtime.registry()["entries"] == []
@@ -249,13 +252,17 @@ def test_s2a_plugin_e2e_install_command_cli_and_disable(
     assert [e["name"] for e in registry["entries"]] == ["demo-cli"]
     assert registry["entries"][0]["bin_path"] == str(bin_file.resolve())
     assert SECRET_VALUE not in json.dumps(registry)
-    assert cli_env_map["DEMO_TOKEN"] == SECRET_VALUE
-    assert cli_env_map["DEMO_PROFILE"] == "default"
+    scope = cli_spawn_scope(plugin_id, "com.uwork/cli/cli.json")
+    payload = runtime.spawn_payload(scope)
+    assert payload is not None
+    assert payload["env"] == {
+        "DEMO_PROFILE": "default", "DEMO_TOKEN": SECRET_VALUE}
+    assert "DEMO_TOKEN" not in os.environ and "DEMO_PROFILE" not in os.environ
     for path in root.rglob("*"):
         if path.is_file():
             assert SECRET_VALUE.encode() not in path.read_bytes(), path
 
-    # 5) Bash 经官方 PermissionEngine 审批（无沙箱）并执行 shim：凭证经 env 注入到进程
+    # 5) Bash 经官方 PermissionEngine 审批；启动器载荷按需注入凭证到 CLI 进程
     from agentscope.permission import (
         PermissionBehavior,
         PermissionContext,
@@ -294,18 +301,19 @@ def test_s2a_plugin_e2e_install_command_cli_and_disable(
     assert executable_allowed(str(plugin_dir / "com.uwork/cli/cli.json"), root) is False
     proc = subprocess.run(
         ["/bin/sh", "-c", "demo-cli --hello"],
-        env={**os.environ, **cli_env_map,
+        env={**os.environ, **payload["env"],
              "PATH": f"{managed}{os.pathsep}{os.environ.get('PATH', '')}"},
         capture_output=True, text=True, check=False, timeout=10,
     )
     assert proc.returncode == 0, proc.stderr
     assert f"token={SECRET_VALUE} profile=default args=--hello --mode e2e" in proc.stdout
 
-    # 6) 停用插件：撤 shim 注册与 env 注入（PATH 入口失效）
+    # 6) 停用插件：撤 shim 注册并停止发放启动载荷（PATH 入口失效）
     state.set_enabled(plugin_id, False)
     snapshot = runtime.refresh()
     assert snapshot.entries == () and runtime.registry()["entries"] == []
-    assert "DEMO_TOKEN" not in cli_env_map and "DEMO_PROFILE" not in cli_env_map
+    assert runtime.spawn_payload(scope) is None
+    assert "DEMO_TOKEN" not in os.environ and "DEMO_PROFILE" not in os.environ
     (managed / "registry.json").write_text(json.dumps({"version": 1, "entries": []}),
                                          encoding="utf-8")
     assert executable_allowed(str(bin_file.resolve()), root) is False

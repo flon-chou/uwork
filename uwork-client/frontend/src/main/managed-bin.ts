@@ -2,7 +2,8 @@
  * CLI managed-bin 注册表与 shim 物化（§3.20.7；WorkDeck 先例）。
  * 稳定目录 <data_root>/managed-bin/：内核 spawn PATH 前置；启用写 shim、停用/卸载撤
  * shim 并全量清理残留；registry.json（0600）供内核 path_policy 精确路径可执行豁免；
- * shim 只编译非密钥 env 与默认 args，凭证值不落盘（内核内存 env 注入）。
+ * shim 即启动器：调用 uwork-connector-launch 按作用域令牌向内核换取本 CLI 凭证 env
+ * 后再 exec 真 bin，shim/registry 零凭证值（Bash/MCP 不继承凭证）。
  */
 
 import {
@@ -29,6 +30,9 @@ export interface ManagedBinEntry {
   env: Record<string, string>;
   pluginId?: string;
   componentPath?: string;
+  spawnToken?: string;
+  kernelUrl?: string;
+  launcherCommand?: string[];
 }
 
 export interface ManagedBinConflict {
@@ -77,27 +81,30 @@ function cleanEnv(env: Record<string, string>): Record<string, string> {
   return out;
 }
 
-/** shim 单点编译（非密钥 env ＋ 默认 args 追加在调用参数之后）。 */
+/** shim 单点编译：启动器收作用域令牌换取本 CLI 凭证 env 后 exec 真 bin。 */
 export function buildShimContent(
   entry: ManagedBinEntry,
   platform: NodeJS.Platform = process.platform,
 ): string {
-  const env = cleanEnv(entry.env);
-  const args = entry.args.filter((arg) => typeof arg === "string");
-  if (platform === "win32") {
-    const lines = ["@echo off", "setlocal DisableDelayedExpansion"];
-    for (const [key, value] of Object.entries(env)) {
-      lines.push(`set "${key}=${winEscape(value)}"`);
-    }
-    const tail = args.length > 0 ? ` ${args.map((arg) => `"${winEscape(arg)}"`).join(" ")}` : "";
-    lines.push(`"${entry.binPath.replace(/\//g, "\\")}" %*${tail}`);
-    return `${lines.join("\r\n")}\r\n`;
+  const launcher = (entry.launcherCommand ?? [])
+    .filter((part): part is string => typeof part === "string" && part !== "");
+  const kernelUrl = typeof entry.kernelUrl === "string" ? entry.kernelUrl : "";
+  const spawnToken = typeof entry.spawnToken === "string" ? entry.spawnToken : "";
+  if (launcher.length === 0 || kernelUrl === "" || spawnToken === "") {
+    throw new Error("CLI shim 需要启动器命令、内核地址与启动令牌");
   }
-  const envPrefix = Object.entries(env)
-    .map(([key, value]) => `${key}=${shQuote(value)} `)
-    .join("");
-  const tail = args.length > 0 ? ` ${args.map(shQuote).join(" ")}` : "";
-  return `#!/bin/sh\n${envPrefix}exec ${shQuote(entry.binPath)} "$@"${tail}\n`;
+  const launcherArgs = [
+    ...launcher,
+    "--kernel-url", kernelUrl,
+    "--cli",
+    "--spawn-token", spawnToken,
+    "--",
+  ];
+  if (platform === "win32") {
+    const quote = (text: string) => `"${winEscape(text)}"`;
+    return `@echo off\r\nsetlocal DisableDelayedExpansion\r\n${launcherArgs.map(quote).join(" ")} %*\r\n`;
+  }
+  return `#!/bin/sh\nexec ${launcherArgs.map(shQuote).join(" ")} "$@"\n`;
 }
 
 function normalizeEntry(value: ManagedBinEntry): ManagedBinEntry | null {
@@ -114,11 +121,21 @@ function normalizeEntry(value: ManagedBinEntry): ManagedBinEntry | null {
   const env = value.env !== null && typeof value.env === "object" && !Array.isArray(value.env)
     ? cleanEnv(value.env)
     : {};
+  const spawnToken = typeof value.spawnToken === "string" ? value.spawnToken : "";
+  const kernelUrl = typeof value.kernelUrl === "string" ? value.kernelUrl : "";
+  const launcherCommand = Array.isArray(value.launcherCommand)
+    ? value.launcherCommand.filter((part): part is string =>
+      typeof part === "string" && part !== "")
+    : [];
+  if (spawnToken === "" || kernelUrl === "" || launcherCommand.length === 0) return null;
   return {
     name: value.name,
     binPath: value.binPath,
     args,
     env,
+    spawnToken,
+    kernelUrl,
+    launcherCommand,
     ...(typeof value.pluginId === "string" && value.pluginId ? { pluginId: value.pluginId } : {}),
     ...(typeof value.componentPath === "string" && value.componentPath
       ? { componentPath: value.componentPath } : {}),
@@ -210,7 +227,22 @@ export function materializeManagedBin(
   }
 }
 
-function parseRegistryEntries(body: Record<string, unknown>): ManagedBinEntry[] {
+function parseLaunch(
+  body: Record<string, unknown>,
+): { kernelUrl: string; command: string[] } | null {
+  const raw = body.launch;
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null;
+  const item = raw as Record<string, unknown>;
+  const kernelUrl = typeof item.kernel_url === "string" ? item.kernel_url : "";
+  const command = Array.isArray(item.command)
+    ? item.command.filter((part): part is string => typeof part === "string" && part !== "")
+    : [];
+  return kernelUrl !== "" && command.length > 0 ? { kernelUrl, command } : null;
+}
+
+function parseRegistryEntries(body: Record<string, unknown>): ManagedBinEntry[] | null {
+  const launch = parseLaunch(body);
+  if (launch === null) return null;
   const rawEntries = Array.isArray(body.entries) ? body.entries : [];
   const entries: ManagedBinEntry[] = [];
   for (const raw of rawEntries) {
@@ -219,6 +251,7 @@ function parseRegistryEntries(body: Record<string, unknown>): ManagedBinEntry[] 
     if (item.available === false) continue;
     if (typeof item.name !== "string" || item.name === "") continue;
     if (typeof item.bin_path !== "string" || item.bin_path === "") continue;
+    if (typeof item.spawn_token !== "string" || item.spawn_token === "") continue;
     const args = Array.isArray(item.args)
       ? item.args.filter((arg): arg is string => typeof arg === "string") : [];
     const env: Record<string, string> = {};
@@ -232,6 +265,9 @@ function parseRegistryEntries(body: Record<string, unknown>): ManagedBinEntry[] 
       binPath: item.bin_path,
       args,
       env,
+      spawnToken: item.spawn_token,
+      kernelUrl: launch.kernelUrl,
+      launcherCommand: launch.command,
       ...(typeof item.plugin_id === "string" ? { pluginId: item.plugin_id } : {}),
       ...(typeof item.component_path === "string" ? { componentPath: item.component_path } : {}),
     });
@@ -259,7 +295,14 @@ export async function refreshManagedBin(
       error: `内核 CLI 注册表不可用（HTTP ${response.status}）`,
     };
   }
-  return materializeManagedBin(binDir, parseRegistryEntries(response.body));
+  const entries = parseRegistryEntries(response.body);
+  if (entries === null) {
+    return {
+      ok: false, binDir, written: [], removed: [], conflicts: [],
+      error: "内核 CLI 注册表缺少启动器信息",
+    };
+  }
+  return materializeManagedBin(binDir, entries);
 }
 
 /** 账号就绪/能力变更后刷新 managed-bin（内核不可达/切号拒签均不抛）。 */

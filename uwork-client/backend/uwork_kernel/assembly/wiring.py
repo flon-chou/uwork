@@ -21,13 +21,16 @@ from uwork_kernel.api.custom import build_custom_router
 from uwork_kernel.api.expert import build_experts_router
 from uwork_kernel.api.installer import build_installer_router
 from uwork_kernel.api.local_data import build_local_data_router
-from uwork_kernel.api.spawn_env import build_spawn_env_router
+from uwork_kernel.api.spawn_env import (
+    build_cli_spawn_env_router,
+    build_spawn_env_router,
+)
 from uwork_kernel.assembly.cli import load_platform_public_key
 from uwork_kernel.capability.assembly import AssemblyInput, RuntimeAssembly
 from uwork_kernel.capability.cli_runtime import CliRuntime
 from uwork_kernel.capability.hooks_dispatch import shutdown_hooks
 from uwork_kernel.capability.org import OrgFetch
-from uwork_kernel.connector.launcher import LauncherFactory
+from uwork_kernel.connector.launcher import LauncherFactory, SpawnEnvDenied
 from uwork_kernel.connector.runtime import ConnectorRuntime
 from uwork_kernel.connector.secrets import ConnectorSecretStore
 from uwork_kernel.connector.sync import connector_refresh
@@ -116,16 +119,22 @@ def register_capability_routers(
     if launcher is not None:  # §3.18 stdio spawn-env 间接层（票据门由壳层收口）
         assert connectors is not None
 
-        def spawn_payload(capability_id: str) -> dict[str, object]:
-            body = connectors.spawn_payload(capability_id)
-            body["exclude_env_keys"] = (
-                list(cli_runtime.desired_keys()) if cli_runtime is not None else [])
-            return body
-
         app.include_router(build_spawn_env_router(
-            spawn_tokens, spawn_payload=spawn_payload))
+            spawn_tokens, spawn_payload=connectors.spawn_payload))
+        if cli_runtime is not None:
+            def cli_spawn_payload(scope_id: str) -> dict[str, object]:
+                cli_body = cli_runtime.spawn_payload(scope_id)
+                if cli_body is None:
+                    raise SpawnEnvDenied("CLI 不可用或已停用")
+                return cli_body
+
+            app.include_router(build_cli_spawn_env_router(
+                spawn_tokens, spawn_payload=cli_spawn_payload))
     app.include_router(build_enable_disable_router(
         assembly_input, org_fetch=org_fetch, runtime=runtime_assembly,
         mutation_lock=mutation_lock))
     if cli_runtime is not None and cli_secret_store is not None:
-        app.include_router(build_cli_runtime_router(cli_runtime, cli_secret_store))
+        app.include_router(build_cli_runtime_router(
+            cli_runtime, cli_secret_store,
+            spawn_tokens=spawn_tokens if launcher is not None else None,
+            kernel_url=launcher.kernel_url if launcher is not None else None))

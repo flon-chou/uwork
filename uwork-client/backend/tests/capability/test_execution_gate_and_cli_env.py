@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -19,7 +20,7 @@ from agentscope.permission import (
 from agentscope.tool import Write
 
 from uwork_kernel.capability.assembly import AssemblyInput
-from uwork_kernel.capability.cli_runtime import CliRuntime
+from uwork_kernel.capability.cli_runtime import CliRuntime, cli_spawn_scope
 from uwork_kernel.capability.hooks_middleware import HooksMiddleware
 from uwork_kernel.capability.hooks_registry import HookRegistry
 from uwork_kernel.connector.launcher import SpawnPlan, exec_env
@@ -126,7 +127,7 @@ async def test_managed_bin_write_hard_denied(
     assert bash_decision.behavior == PermissionBehavior.DENY
 
 
-def test_cli_runtime_desired_keys_expose_injected_env(
+def test_cli_runtime_does_not_inject_secrets_into_kernel_env(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     data_root, assembly = _env(tmp_path, monkeypatch)
@@ -146,27 +147,30 @@ def test_cli_runtime_desired_keys_expose_injected_env(
     binary.chmod(0o755)
     store = ConnectorSecretStore()
     store.replace({f"uwork:cli:{PLUGIN_NAME}:API_TOKEN": "cli-secret-value"})
-    env: dict[str, str] = {}
-    runtime = CliRuntime(assembly, secret_fetch=store.fetch, env=env)
+    runtime = CliRuntime(assembly, secret_fetch=store.fetch)
     runtime.refresh()
-    assert runtime.desired_keys() == ("API_TOKEN", "DEMO_PROFILE")
-    assert env["API_TOKEN"] == "cli-secret-value"
+    assert "API_TOKEN" not in os.environ and "DEMO_PROFILE" not in os.environ
+    scope = cli_spawn_scope(PID, "com.uwork/cli/cli.json")
+    payload = runtime.spawn_payload(scope)
+    assert payload == {
+        "command": str(binary.resolve()),
+        "args": [],
+        "env": {"DEMO_PROFILE": "default", "API_TOKEN": "cli-secret-value"},
+    }
     assembly.state.set_enabled(PID, False)
     runtime.refresh()
-    assert runtime.desired_keys() == ()
+    assert runtime.spawn_payload(scope) is None
 
 
-def test_launcher_exec_env_strips_cli_keys_and_keeps_connector_env() -> None:
+def test_launcher_exec_env_overlays_own_env_on_base() -> None:
     plan = SpawnPlan(
         command="python",
         args=[],
         env={"PARSER_TOKEN": "connector-secret", "COLLIDE": "own"},
-        exclude_env_keys=("API_TOKEN", "COLLIDE"),
     )
     env = exec_env(plan, {
         "PATH": "/usr/bin",
-        "API_TOKEN": "cli-secret",
-        "COLLIDE": "cli-secret",
+        "COLLIDE": "base",
     })
     assert env == {
         "PATH": "/usr/bin",

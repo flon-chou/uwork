@@ -27,6 +27,16 @@ SECRET = b"runtime-auth-secret-0123456789ab"
 ACCOUNT = "qz4m2xk7ab3c"
 
 
+def test_from_env_reads_and_removes_kernel_credentials(monkeypatch):
+    monkeypatch.setenv("UWORK_KERNEL_BEARER", "login-secret")
+    monkeypatch.setenv("UWORK_GATEWAY_TOKEN", "gateway-secret")
+    state = RuntimeAuthState.from_env()
+    assert state.snapshot().login_token == "login-secret"
+    assert state.snapshot().gateway_token == "gateway-secret"
+    assert "UWORK_KERNEL_BEARER" not in __import__("os").environ
+    assert "UWORK_GATEWAY_TOKEN" not in __import__("os").environ
+
+
 def test_state_partial_and_atomic_update():
     state = RuntimeAuthState("login-a", "gateway-a")
     assert state.authorization() == "Bearer login-a"

@@ -28,6 +28,7 @@ from uwork_kernel.capability.cli_runtime import (
     CliError,
     CliRuntime,
     cli_env,
+    cli_spawn_scope,
     parse_cli,
 )
 from uwork_kernel.connector.secrets import ConnectorSecretStore
@@ -139,13 +140,12 @@ def test_cli_env_injects_secret_and_never_writes_plaintext(
     )
     store = ConnectorSecretStore()
     store.replace({"uwork:cli:demo-plugin:API_TOKEN": SECRET_VALUE})
-    env: dict[str, str] = {}
-    runtime = CliRuntime(assembly, secret_fetch=store.fetch, env=env)
+    assert "API_TOKEN" not in os.environ and "GREETING" not in os.environ
+    runtime = CliRuntime(assembly, secret_fetch=store.fetch)
     snapshot = runtime.refresh()
     entry = next(e for e in snapshot.entries if e.name == "demo-cli")
     assert entry.available is True
-    assert env["GREETING"] == "hi"
-    assert env["API_TOKEN"] == SECRET_VALUE
+    assert "API_TOKEN" not in os.environ and "GREETING" not in os.environ
     registry = runtime.registry()
     reg_entry = registry["entries"][0]
     assert reg_entry["name"] == "demo-cli"
@@ -153,15 +153,24 @@ def test_cli_env_injects_secret_and_never_writes_plaintext(
     assert "credentials" not in reg_entry
     body = json.dumps(registry)
     assert SECRET_VALUE not in body
+    # 凭证只经启动器按作用域在进程启动时换取（内存副本，不写内核环境）
+    scope = cli_spawn_scope(PID, "com.uwork/cli/cli.json")
+    payload = runtime.spawn_payload(scope)
+    assert payload == {
+        "command": str((data_root / "capabilities/plugins" / PID
+                        / "com.uwork/cli/bin/demo-cli").resolve()),
+        "args": [],
+        "env": {"GREETING": "hi", "API_TOKEN": SECRET_VALUE},
+    }
     # 零明文落盘：数据根任何文件都不含凭证值
     for path in data_root.rglob("*"):
         if path.is_file():
             assert SECRET_VALUE.encode() not in path.read_bytes(), path
-    # 停用插件：撤 shim 声明并移除注入 env
+    # 停用插件：撤 shim 声明且启动器载荷不可再取
     assembly.state.set_enabled(PID, False)
     snapshot2 = runtime.refresh()
     assert snapshot2.entries == ()
-    assert "API_TOKEN" not in env and "GREETING" not in env
+    assert runtime.spawn_payload(scope) is None
     assert runtime.registry()["entries"] == []
 
 
@@ -177,13 +186,14 @@ def test_cli_missing_credential_is_unavailable_and_env_rejects(
     with pytest.raises(CliError) as exc:
         cli_env(decl, store.fetch)
     assert exc.value.code == CLI_CREDENTIAL_MISSING
-    env: dict[str, str] = {}
-    runtime = CliRuntime(assembly, secret_fetch=store.fetch, env=env)
+    runtime = CliRuntime(assembly, secret_fetch=store.fetch)
     snapshot = runtime.refresh()
     entry = snapshot.entries[0]
     assert entry.available is False
     assert entry.unavailable_code == CLI_CREDENTIAL_MISSING
-    assert "API_TOKEN" not in env
+    assert runtime.spawn_payload(
+        cli_spawn_scope(PID, "com.uwork/cli/cli.json")) is None
+    assert "API_TOKEN" not in os.environ
     assert runtime.registry()["entries"] == [] or all(
         not e["available"] for e in runtime.registry()["entries"])
 
@@ -191,7 +201,7 @@ def test_cli_missing_credential_is_unavailable_and_env_rejects(
 def test_cli_component_state_gate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     data_root, assembly = _env(tmp_path, monkeypatch)
     _cli_plugin(data_root)
-    runtime = CliRuntime(assembly, env={})
+    runtime = CliRuntime(assembly)
     assert len(runtime.refresh().entries) == 1
     assembly.state.set_enabled(f"plugin:{PID}:com.uwork/cli/cli.json", False)
     assert runtime.refresh().entries == ()
@@ -203,7 +213,7 @@ def test_cli_duplicate_name_conflict_both_excluded(
     data_root, assembly = _env(tmp_path, monkeypatch)
     _cli_plugin(data_root, pid=PID, plugin_name="a-plugin", cli_name="same")
     _cli_plugin(data_root, pid=PID2, plugin_name="b-plugin", cli_name="same")
-    runtime = CliRuntime(assembly, env={})
+    runtime = CliRuntime(assembly)
     snapshot = runtime.refresh()
     assert all(e.unavailable_code == CLI_COMPONENT_CONFLICT for e in snapshot.entries)
     assert list(snapshot.conflicts) == [{"name": "same", "owners": [PID, PID2]}]
@@ -225,11 +235,13 @@ def test_cli_env_conflict_both_not_active(
         "uwork:cli:a-plugin:API_TOKEN": "value-a",
         "uwork:cli:b-plugin:API_TOKEN": "value-b",
     })
-    env: dict[str, str] = {}
-    runtime = CliRuntime(asset, secret_fetch=store.fetch, env=env)
+    assert "API_TOKEN" not in os.environ
+    runtime = CliRuntime(asset, secret_fetch=store.fetch)
     snapshot = runtime.refresh()
     assert all(e.unavailable_code == CLI_ENV_CONFLICT for e in snapshot.entries)
-    assert "API_TOKEN" not in env
+    assert runtime.spawn_payload(
+        cli_spawn_scope(PID, "com.uwork/cli/cli.json")) is None
+    assert "API_TOKEN" not in os.environ
 
 
 def test_executable_exemption_exact_registered_bin_only(
@@ -277,7 +289,7 @@ def test_cli_router_registry_and_secret_pipeline_zero_echo(
         env={"GREETING": "hi"},
     )
     store = ConnectorSecretStore()
-    runtime = CliRuntime(assembly, secret_fetch=store.fetch, env={})
+    runtime = CliRuntime(assembly, secret_fetch=store.fetch)
     app = FastAPI()
     app.include_router(build_cli_runtime_router(runtime, store))
     client = TestClient(app)
@@ -335,3 +347,55 @@ async def test_cli_bash_invocation_requires_official_approval_and_hard_deny(
         Bash(), {"command": "demo-cli --config ~/.ssh/config"})
     assert denied.behavior == PermissionBehavior.DENY
     assert os.environ is not None
+
+
+def test_cli_router_launch_tokens_and_scoped_spawn_endpoint(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from uwork_kernel.api.spawn_env import build_cli_spawn_env_router
+    from uwork_kernel.connector.launcher import SpawnEnvDenied, SpawnTokenRegistry
+
+    data_root, assembly = _env(tmp_path, monkeypatch)
+    _cli_plugin(
+        data_root,
+        credentials={"API_TOKEN": "uwork:cli:demo-plugin:API_TOKEN"},
+        args=["--json"],
+    )
+    store = ConnectorSecretStore()
+    store.replace({"uwork:cli:demo-plugin:API_TOKEN": SECRET_VALUE})
+    runtime = CliRuntime(assembly, secret_fetch=store.fetch)
+    registry = SpawnTokenRegistry()
+    app = FastAPI()
+    app.include_router(build_cli_runtime_router(
+        runtime, store, spawn_tokens=registry, kernel_url="http://127.0.0.1:18999"))
+
+    def payload(scope: str) -> dict[str, object]:
+        body = runtime.spawn_payload(scope)
+        if body is None:
+            raise SpawnEnvDenied("CLI 不可用或已停用")
+        return body
+
+    app.include_router(build_cli_spawn_env_router(registry, spawn_payload=payload))
+    client = TestClient(app)
+    body = client.get("/v1/capabilities/cli").json()
+    entry = body["entries"][0]
+    token = entry["spawn_token"]
+    assert body["launch"]["kernel_url"] == "http://127.0.0.1:18999"
+    assert body["launch"]["command"]
+    assert SECRET_VALUE not in json.dumps(body)
+    # 作用域令牌可重复使用（shim 持久存在），按当前快照取本 CLI 凭证 env
+    exchange = client.post("/v1/cli-spawn-env", json={"spawn_token": token})
+    assert exchange.status_code == 200
+    assert exchange.json()["env"]["API_TOKEN"] == SECRET_VALUE
+    assert exchange.json()["args"] == ["--json"]
+    again = client.post("/v1/cli-spawn-env", json={"spawn_token": token})
+    assert again.status_code == 200
+    # 停用后注册表不再发令牌，旧令牌同步撤销且交换拒
+    assembly.state.set_enabled(PID, False)
+    off = client.get("/v1/capabilities/cli").json()
+    assert off["entries"] == []
+    denied = client.post("/v1/cli-spawn-env", json={"spawn_token": token})
+    assert denied.status_code == 403

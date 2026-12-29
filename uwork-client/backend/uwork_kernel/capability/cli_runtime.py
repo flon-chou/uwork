@@ -4,16 +4,15 @@
   com.uwork/cli/ 内且为普通文件（禁符号链接逃逸）；
 - 注册表：仅启用插件∩绑定组件启用∩凭证齐全的 CLI 进入 managed-bin 注册表（同名冲突
   双方都不注册、注入同名 env 值不同双方不激活）；缺凭证标 CLI_CREDENTIAL_MISSING；
-- 凭证新管道：复用 SecretFetch 读接口（connector/secrets.py 同接口、独立内存存储实例），
-  key_ref→env 写入内核进程环境供 Bash 子进程继承，停用/撤销即恢复；零明文；
+- 凭证：复用 SecretFetch 读接口（connector/secrets.py 同接口、独立内存存储实例），
+  key_ref→env 仅保留在内存，经 `/v1/cli-spawn-env` 启动器交换注入 CLI 自身进程，
+  不写入内核 os.environ（Bash/MCP 不继承）；停用/撤销即不可用；零明文；
 - 声明面（GET /v1/cli-secrets）只含键名/引用/状态，推送（PUT/POST）只接受已声明 key_ref。
 """
 
 from __future__ import annotations
 
 import logging
-import os
-from collections.abc import MutableMapping
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any
@@ -177,20 +176,23 @@ def _enabled_candidates(
     return out
 
 
+def cli_spawn_scope(plugin_id: str, component_path: str) -> str:
+    """CLI 启动器作用域（插件＋组件绑定；停用/卸载/缺凭证即撤令牌）。"""
+    return f"cli:{plugin_id}:{component_path}"
+
+
 class CliRuntime:
-    """CLI 注册表与 key_ref→env 注入器（内核进程环境，停用即恢复）。"""
+    """CLI 注册表与内存凭证载荷（不写内核 env；启动器按作用域取数）。"""
 
     def __init__(
         self,
         assembly: AssemblyInput,
         *,
         secret_fetch: SecretFetch | None = None,
-        env: MutableMapping[str, str] | None = None,
     ) -> None:
         self.assembly = assembly
         self._secret_fetch = secret_fetch
-        self._env: MutableMapping[str, str] = os.environ if env is None else env
-        self._original: dict[str, str | None] = {}
+        self._active: dict[str, tuple[CliDecl, dict[str, str]]] = {}
         self._snapshot: CliRuntimeSnapshot | None = None
 
     def declarations(self) -> list[dict[str, Any]]:
@@ -238,10 +240,6 @@ class CliRuntime:
         except Exception:
             return False
 
-    def desired_keys(self) -> tuple[str, ...]:
-        """当前已注入内核环境的 CLI env 键集（供 stdio MCP spawn-env 剔除）。"""
-        return tuple(sorted(self._original))
-
     def refresh(self, *, allowed_plugins: set[str] | None = None) -> CliRuntimeSnapshot:
         candidates = _enabled_candidates(self.assembly, allowed_plugins=allowed_plugins)
         by_name: dict[str, list[_Candidate]] = {}
@@ -281,7 +279,7 @@ class CliRuntime:
                 elif prev[0] != value:
                     env_conflicted.add(prev[1])
                     env_conflicted.add(_decl.plugin_id)
-        desired: dict[str, str] = {}
+        active: dict[str, tuple[CliDecl, dict[str, str]]] = {}
         for candidate, decl, env_values in resolved:
             if decl.plugin_id in env_conflicted:
                 entries.append(_unavailable(candidate, CLI_ENV_CONFLICT))
@@ -296,8 +294,9 @@ class CliRuntime:
                 env=dict(decl.env),
                 available=True,
             ))
-            desired.update(env_values)
-        self._apply_env(desired)
+            active[cli_spawn_scope(decl.plugin_id, decl.component_path)] = (
+                decl, env_values)
+        self._active = active
         snapshot = CliRuntimeSnapshot(
             tuple(sorted(entries, key=lambda e: (e.name, e.plugin_id))),
             tuple(conflicts),
@@ -305,19 +304,18 @@ class CliRuntime:
         self._snapshot = snapshot
         return snapshot
 
-    def _apply_env(self, desired: dict[str, str]) -> None:
-        for key in list(self._original):
-            if key in desired:
-                continue
-            original = self._original.pop(key)
-            if original is None:
-                self._env.pop(key, None)
-            else:
-                self._env[key] = original
-        for key, value in desired.items():
-            if key not in self._original:
-                self._original[key] = self._env.get(key)
-            self._env[key] = value
+    def spawn_payload(self, scope_id: str) -> dict[str, object] | None:
+        """按当前有效快照返回 CLI 启动载荷（含凭证 env；仅内存，绝不进注册表/日志）。"""
+        self.refresh()
+        resolved = self._active.get(scope_id)
+        if resolved is None:
+            return None
+        decl, env_values = resolved
+        return {
+            "command": str(decl.bin_path),
+            "args": list(decl.args),
+            "env": dict(env_values),
+        }
 
     def registry(self) -> dict[str, Any]:
         """managed-bin 注册表（仅可用 CLI；只含非密钥 env 与 bin 路径，零凭证值）。"""

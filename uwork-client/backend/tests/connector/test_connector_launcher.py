@@ -25,7 +25,10 @@ from agentscope.app.workspace_manager import LocalWorkspaceManager
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from uwork_kernel.api.spawn_env import build_spawn_env_router
+from uwork_kernel.api.spawn_env import (
+    build_cli_spawn_env_router,
+    build_spawn_env_router,
+)
 from uwork_kernel.connector.directory import ConnectorDirectory, load_specs
 from uwork_kernel.connector.launcher import (
     LauncherFactory,
@@ -33,6 +36,7 @@ from uwork_kernel.connector.launcher import (
     SpawnExchangeError,
     SpawnTokenRegistry,
     fetch_spawn_env,
+    launcher_command,
 )
 from uwork_kernel.connector.runtime import ConnectorRuntime
 from uwork_kernel.connector.secrets import CONNECTOR_AUTHORIZATION_MISSING, ConnectorSecretStore
@@ -77,6 +81,13 @@ def test_registry_single_use_expiry_and_revoke() -> None:
     assert registry.consume(token) is None
     assert registry.consume(other) == "connother000"  # 其他能力不受影响
     assert registry.consume("unknown-token") is None
+    # CLI 作用域令牌：按作用域复用，sync 撤销失效作用域
+    cli_token = registry.issue_cli("cli:p1:com.uwork/cli/cli.json")
+    assert registry.issue_cli("cli:p1:com.uwork/cli/cli.json") == cli_token
+    assert registry.resolve_cli(cli_token) == "cli:p1:com.uwork/cli/cli.json"
+    assert registry.resolve_cli(cli_token) == "cli:p1:com.uwork/cli/cli.json"
+    registry.sync_cli_scopes(set())
+    assert registry.resolve_cli(cli_token) is None
 
 
 def test_spawn_env_endpoint_consumes_and_rejects_replay() -> None:
@@ -289,69 +300,71 @@ def test_fetch_spawn_env_rejects_non_200_and_bad_shape() -> None:
                         spawn_token="token", transport=httpx.MockTransport(malformed))
 
 
-def test_fetch_spawn_env_parses_exclude_env_keys() -> None:
-    def ok(_: httpx.Request) -> httpx.Response:
+def test_fetch_spawn_env_cli_mode_uses_scoped_endpoint_without_ticket() -> None:
+    def ok(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/v1/cli-spawn-env"
+        assert "x-uwork-kernel-ticket" not in request.headers
         return httpx.Response(200, json={
-            "command": "npx", "args": [], "env": {},
-            "exclude_env_keys": ["UWORK_CLI_TOKEN"],
+            "command": "/bin/echo", "args": ["--default"],
+            "env": {"CLI_TOKEN": "secret"},
         })
 
-    plan = fetch_spawn_env(kernel_url="http://127.0.0.1:1", ticket="ticket",
-                           spawn_token="token", transport=httpx.MockTransport(ok))
-    assert plan.exclude_env_keys == ("UWORK_CLI_TOKEN",)
+    plan = fetch_spawn_env(kernel_url="http://127.0.0.1:1",
+                           spawn_token="scoped-token",
+                           transport=httpx.MockTransport(ok))
+    assert plan.command == "/bin/echo"
+    assert plan.args == ["--default"]
+    assert plan.env == {"CLI_TOKEN": "secret"}
 
-    def bad(_: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, json={
-            "command": "npx", "args": [], "env": {}, "exclude_env_keys": "nope",
-        })
+    def connector(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/v1/connector-secrets/spawn-env"
+        assert request.headers["x-uwork-kernel-ticket"] == "ticket"
+        return httpx.Response(200, json={"command": "npx", "args": [], "env": {}})
 
-    with pytest.raises(SpawnExchangeError):
-        fetch_spawn_env(kernel_url="http://127.0.0.1:1", ticket="ticket",
-                        spawn_token="token", transport=httpx.MockTransport(bad))
+    fetch_spawn_env(kernel_url="http://127.0.0.1:1", ticket="ticket",
+                    spawn_token="token", transport=httpx.MockTransport(connector))
 
 
-async def test_launcher_strips_cli_env_keys_from_connector_process(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_cli_launcher_exchanges_scoped_token_forwards_args_and_revokes(
+    tmp_path: Path,
 ) -> None:
-    """真实启动器子进程：kernel 注入的 CLI 凭证键不进入第三方 MCP 连接器环境。"""
-    monkeypatch.setenv("UWORK_CLI_TOKEN", "cli-secret-should-not-cross")
-    data_root = tmp_path / "data-root"
-    account_dir = data_root / "accounts" / ACCOUNT
-    (account_dir / "agents" / "agentA" / "skills").mkdir(parents=True)
-    script = tmp_path / "probe_server.py"
-    script.write_text(PROBE_SERVER, encoding="utf-8")
-    specs = load_specs([_connector_dir(data_root, script)])
-    store = ConnectorSecretStore()
+    """真实启动器 CLI 模式：作用域令牌换取 env→exec 真 bin，用户参数在前默认参数在后。"""
+    import os
+    import subprocess
+
+    probe = tmp_path / "probe-cli"
+    probe.write_text(
+        "#!/bin/sh\nprintf '%s|%s\\n' \"$CLI_TOKEN\" \"$*\"\n",
+        encoding="utf-8",
+    )
+    probe.chmod(0o755)
     registry = SpawnTokenRegistry()
-    holder: dict[str, ConnectorRuntime] = {}
     app = FastAPI(middleware=[ticket_middleware_entry(SECRET, expected_account=ACCOUNT)])
-
-    def spawn_payload(capability_id: str) -> dict[str, object]:
-        body = holder["runtime"].spawn_payload(capability_id)
-        body["exclude_env_keys"] = ["UWORK_CLI_TOKEN"]
-        return body
-
-    app.include_router(build_spawn_env_router(registry, spawn_payload=spawn_payload))
+    app.include_router(build_cli_spawn_env_router(
+        registry, spawn_payload=lambda _scope: {
+            "command": str(probe), "args": ["--default"],
+            "env": {"CLI_TOKEN": "cli-secret-value"},
+        }))
+    scope = "cli:pluginbbbb22:com.uwork/cli/cli.json"
+    token = registry.issue_cli(scope)
+    command, base = launcher_command()
+    argv = [
+        command, *base,
+        "--kernel-url", "", "--cli", "--spawn-token", token, "--", "hello",
+    ]
     with _LiveServer(app) as server:
-        launcher = LauncherFactory(
-            kernel_url=server.base_url,
-            ticket_factory=lambda: sign_ticket(SECRET, ACCOUNT, ttl_seconds=60),
-            registry=registry)
-        connectors = ConnectorRuntime(basedir=account_dir, user_id=ACCOUNT,
-                                      secret_fetch=store.fetch, launcher=launcher)
-        manager = LocalWorkspaceManager(basedir=str(account_dir),
-                                        default_mcps=connectors.default_mcps)
-        connectors.bind_manager(manager)
-        holder["runtime"] = connectors
-        store.replace({KEY: "stdio-secret-value"})
-        applied = await connectors.apply(specs)
-        assert applied["errors"] == []
-        workspace = await manager.get_workspace(ACCOUNT, "agentA", "")
-        await connectors.ensure_session(workspace, "agentA", "s1")
-        live = await workspace.list_mcps(agent_id="agentA", session_id="s1")
-        (client,) = [item for item in live if item.name == CID]
-        tool = await client.get_tool("env_value")  # type: ignore[attr-defined]
-        leaked = await tool(name="UWORK_CLI_TOKEN")
-        own = await tool(name="PARSER_TOKEN")
-        assert str(leaked.content[0].text) == ""
-        assert str(own.content[0].text) == "stdio-secret-value"
+        argv[argv.index("--kernel-url") + 1] = server.base_url
+        path_env = os.path.dirname(command) + os.pathsep + os.environ.get("PATH", "")
+        env = {**os.environ, "PATH": path_env}
+        first = subprocess.run(argv, capture_output=True, text=True, env=env, timeout=15)
+        assert first.returncode == 0, first.stderr
+        assert first.stdout.strip() == "cli-secret-value|hello --default"
+        # 作用域令牌按作用域复用：同一 shim 可重复调用
+        second = subprocess.run(argv, capture_output=True, text=True, env=env, timeout=15)
+        assert second.returncode == 0, second.stderr
+        assert second.stdout.strip() == "cli-secret-value|hello --default"
+        # 停用/撤销后令牌失效（启动器返回 2，且不吐出凭证）
+        registry.sync_cli_scopes(set())
+        revoked = subprocess.run(argv, capture_output=True, text=True, env=env, timeout=15)
+        assert revoked.returncode == 2
+        assert "cli-secret-value" not in revoked.stdout + revoked.stderr

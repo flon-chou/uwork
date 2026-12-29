@@ -56,6 +56,8 @@ def main() -> None:
     if not secret_b64:
         raise SystemExit("UWORK_KERNEL_SECRET 未设置（主进程 spawn 注入）")
     secret = base64.b64decode(secret_b64)
+    # 秘密仅驻内存：移出环境，避免被内核子进程（Bash/MCP/hooks/CLI）继承
+    os.environ.pop("UWORK_KERNEL_SECRET", None)
     data_root = Path(runtime_paths.data_root())
     server_url = os.environ.get("UWORK_SERVER_URL", "http://127.0.0.1:8080")
     account_id = args.account or os.environ.get("UWORK_ACTIVE_ACCOUNT") or None

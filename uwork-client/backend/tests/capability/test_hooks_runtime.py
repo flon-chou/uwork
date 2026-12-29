@@ -92,11 +92,13 @@ def test_hook_env_inherits_parent_and_scrubs_credentials(
 ) -> None:
     monkeypatch.setenv("UWORK_GATEWAY_TOKEN", "secret-token")
     monkeypatch.setenv("UWORK_KERNEL_SECRET", "secret-key")
+    monkeypatch.setenv("UWORK_KERNEL_BEARER", "secret-login")
     monkeypatch.setenv("PATH", "/usr/bin:/bin")
     monkeypatch.setenv("MY_TOOL_VAR", "keep-me")
     env = hook_env("/root", "/data", ("PLUGIN_ROOT", "PLUGIN_DATA"))
     assert "UWORK_GATEWAY_TOKEN" not in env
     assert "UWORK_KERNEL_SECRET" not in env
+    assert "UWORK_KERNEL_BEARER" not in env
     assert env["PATH"] == "/usr/bin:/bin"
     assert env["MY_TOOL_VAR"] == "keep-me"
     assert env["PLUGIN_ROOT"] == "/root"

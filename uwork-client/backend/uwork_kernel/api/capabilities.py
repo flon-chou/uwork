@@ -19,8 +19,9 @@ from uwork_kernel.capability.assembly import (
     apply_enable_disable,
     set_enabled_local,
 )
-from uwork_kernel.capability.cli_runtime import CliRuntime
+from uwork_kernel.capability.cli_runtime import CliRuntime, cli_spawn_scope
 from uwork_kernel.capability.org import OrgFetch
+from uwork_kernel.connector.launcher import SpawnTokenRegistry, launcher_command
 from uwork_kernel.connector.secrets import ConnectorSecretStore
 
 _STATUS_BY_CODE = {CAPABILITY_POLICY_DENIED: 403}
@@ -86,7 +87,11 @@ class CliSecretsPayload(BaseModel):
 
 
 def build_cli_runtime_router(
-    runtime: CliRuntime, store: ConnectorSecretStore
+    runtime: CliRuntime,
+    store: ConnectorSecretStore,
+    *,
+    spawn_tokens: SpawnTokenRegistry | None = None,
+    kernel_url: str | None = None,
 ) -> APIRouter:
     """CLI 注册表读取与凭证推送（§3.20.7；只接受已声明 key_ref，零回显）。"""
     router = APIRouter()
@@ -94,7 +99,21 @@ def build_cli_runtime_router(
     @router.get("/v1/capabilities/cli")
     def get_cli_registry() -> dict[str, object]:
         runtime.refresh()
-        return runtime.registry()
+        body = runtime.registry()
+        if spawn_tokens is not None and kernel_url:
+            scopes: set[str] = set()
+            for entry in body["entries"]:
+                scope = cli_spawn_scope(
+                    str(entry["plugin_id"]), str(entry["component_path"]))
+                scopes.add(scope)
+                entry["spawn_token"] = spawn_tokens.issue_cli(scope)
+            spawn_tokens.sync_cli_scopes(scopes)
+            command, base = launcher_command()
+            body["launch"] = {
+                "kernel_url": kernel_url,
+                "command": [command, *base],
+            }
+        return body
 
     @router.get("/v1/cli-secrets")
     def list_cli_declarations() -> dict[str, object]:

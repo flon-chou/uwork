@@ -110,7 +110,7 @@ class CapabilityRoundMiddleware(MiddlewareBase):
     ) -> AsyncGenerator[Any, None]:
         if self.cli_runtime is not None:
             allowed = await plugin_gate(self.directory, space_id=self.space_id)
-            self.cli_runtime.refresh(allowed_plugins=allowed)  # 每轮按启停/空间门刷新 CLI env 注入
+            self.cli_runtime.refresh(allowed_plugins=allowed)  # 每轮按启停/空间门刷新 CLI 注册表
         inputs = input_kwargs.get("inputs")
         continuation = event_type(inputs) in (
             "USER_CONFIRM_RESULT",

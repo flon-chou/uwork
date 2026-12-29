@@ -138,6 +138,23 @@ async def test_seatbelt_signal_outside_denied(tmp_path: Path) -> None:
     assert "rc=0" not in result.stdout.decode()
 
 
+@pytest.mark.skipif(
+    not (SEATBELT_OK and os.path.exists("/usr/bin/python3")),
+    reason="需要 macOS sandbox-exec 与系统 python3",
+)
+async def test_system_python3_runs_in_sandbox(tmp_path: Path) -> None:
+    """/var /etc /tmp 符号链接别名可读：系统 python3 shim 在沙箱内正常执行。"""
+    cfg, _, _ = _config(tmp_path)
+    sandbox = SeatbeltSandbox(cfg)
+    result = await sandbox.execute(
+        ["/bin/sh", "-c", "/usr/bin/python3 -c 'print(\"ok\")'"],
+        cwd=cfg.plugin_root,
+        timeout=15,
+    )
+    assert result.exit_code == 0, result.stderr.decode()
+    assert "ok" in result.stdout.decode()
+
+
 @pytest.mark.skipif(not SEATBELT_OK, reason="需要 macOS sandbox-exec")
 async def test_timeout_kills_process_group(tmp_path: Path) -> None:
     cfg, _, data = _config(tmp_path)

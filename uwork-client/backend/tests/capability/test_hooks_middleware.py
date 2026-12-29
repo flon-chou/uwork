@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import shutil
 import sys
@@ -204,6 +205,51 @@ async def test_posttooluse_additional_context(tmp_path: Path) -> None:
     assert results == [response]
     hints = [b.hint for b in agent.state.blocks if isinstance(b, HintBlock)]
     assert "查看单测结果" in hints
+
+
+POST_SLOW_SCRIPT = (
+    "input=$(cat)\n"
+    "printf '%s\\n' \"$input\" >> \"$PLUGIN_DATA/post.log\"\n"
+    "sleep 0.15\n"
+    "printf '%s' '{\"additional_context\":\"查看单测结果\"}'\n"
+)
+
+
+@pytest.mark.parametrize("tool_name", ["Bash", "Glob", "mcp__demo__search"])
+async def test_posttooluse_completes_before_terminal_yielded(
+    tmp_path: Path, tool_name: str
+) -> None:
+    """非 state-injected 工具在官方 ToolOffload 收到终态即取消下仍完成 PostToolUse。"""
+    _, registry, _, plugin_data = _setup(
+        tmp_path,
+        {"post": POST_SLOW_SCRIPT},
+        {"PostToolUse": [{"command": "./hooks/post"}]},
+    )
+    mw = _middleware(registry, tmp_path)
+    agent = _FakeAgent()
+    call = ToolCallBlock(id="c1", name=tool_name, input='{"pattern":"*.md"}')
+    response = ToolResponse(content=[TextBlock(text="ok")], state=ToolResultState.SUCCESS)
+    queue: asyncio.Queue[Any] = asyncio.Queue()
+
+    async def next_handler(**_kwargs: Any) -> Any:
+        yield response
+
+    async def drain() -> None:
+        async for item in mw.on_acting(agent, {"tool_call": call}, next_handler):
+            queue.put_nowait(item)
+
+    task = asyncio.create_task(drain())
+    first = await asyncio.wait_for(queue.get(), timeout=5)
+    try:
+        assert first is response
+    finally:
+        # 复刻官方 ToolOffload：收到终态 ToolResponse 即取消内层 drain 任务
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+    hints = [b.hint for b in agent.state.blocks if isinstance(b, HintBlock)]
+    assert "查看单测结果" in hints
+    logged = (plugin_data / "post.log").read_text(encoding="utf-8")
+    assert f'"tool_name":"{tool_name}"' in logged
 
 
 async def test_posttooluse_skipped_on_interrupted(tmp_path: Path) -> None:

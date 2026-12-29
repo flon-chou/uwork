@@ -27,6 +27,10 @@ SYSTEM_READ_PREFIXES: tuple[str, ...] = (
 )
 SYSTEM_READ_LITERALS: tuple[str, ...] = (
     "/",
+    # macOS 符号链接别名节点（readlink 解析 /var 等节点本身须可读；目标走前缀）
+    "/var",
+    "/etc",
+    "/tmp",
     "/dev/null",
     "/dev/zero",
     "/dev/random",

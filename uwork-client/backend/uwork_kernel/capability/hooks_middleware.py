@@ -13,7 +13,7 @@ from __future__ import annotations
 import inspect
 import logging
 import os
-from collections.abc import AsyncGenerator, Awaitable, Callable
+from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -33,6 +33,7 @@ from uwork_kernel.capability.hooks_registry import HookRegistry, load_hook_regis
 from uwork_kernel.capability.hooks_runtime import (
     HOOK_TIMEOUT_SECONDS,
     HookAggregate,
+    HookBinding,
     HookRunner,
     run_event,
 )
@@ -118,23 +119,42 @@ class HooksMiddleware(MiddlewareBase):
         next_handler: Callable[..., Any],
     ) -> AsyncGenerator[Any, None]:
         bindings = (await self._registry()).bindings("PostToolUse")
+        if not bindings:
+            async for item in next_handler(**input_kwargs):
+                yield item
+            return
         call = input_kwargs.get("tool_call")
         arguments: dict[str, Any] | None = None
         tool: Any = None
-        if bindings:
-            try:
-                arguments = await normalized_tool_arguments(agent, call)
-                tool = await _acting_tool(agent, call)
-            except Exception:
-                arguments, tool = None, None
-        last_response: ToolResponse | None = None
+        try:
+            arguments = await normalized_tool_arguments(agent, call)
+            tool = await _acting_tool(agent, call)
+        except Exception:
+            arguments, tool = None, None
+        # 终态 ToolResponse 先缓冲：外层官方 ToolOffload 收到即取消内层任务，
+        # 先跑完 PostToolUse 再交还终态，非 state-injected 工具才不被抢杀（§3.20.8）。
+        responses: list[ToolResponse] = []
         async for item in next_handler(**input_kwargs):
             if isinstance(item, ToolResponse):
-                last_response = item
+                responses.append(item)
+                continue
             yield item
-        if not bindings or last_response is None:
-            return
-        state_value = getattr(last_response.state, "value", last_response.state)
+        if responses:
+            await self._post_tool_use(
+                agent, call, arguments, tool, responses[-1], bindings)
+        for response in responses:
+            yield response
+
+    async def _post_tool_use(
+        self,
+        agent: Any,
+        call: Any,
+        arguments: dict[str, Any] | None,
+        tool: Any,
+        response: ToolResponse,
+        bindings: Sequence[HookBinding],
+    ) -> None:
+        state_value = getattr(response.state, "value", response.state)
         if str(state_value) == ToolResultState.INTERRUPTED.value:
             return
         arguments_map = arguments if isinstance(arguments, dict) else {}
@@ -145,12 +165,12 @@ class HooksMiddleware(MiddlewareBase):
             "tool_use_id": str(getattr(call, "id", "")),
             "tool_name": str(getattr(call, "name", "")),
             "tool_input": arguments_map,
-            "tool_result": _response_text(last_response),
+            "tool_result": _response_text(response),
         }
         if tool is not None:
             profile = project_tool_profile(tool, arguments_map)
             if profile is not None:
-                with_result = project_tool_result(profile, last_response)
+                with_result = project_tool_result(profile, response)
                 if with_result is not None:
                     payload["tool_profile"] = with_result.to_payload()
         aggregate = await run_event(

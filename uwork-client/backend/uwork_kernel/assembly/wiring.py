@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
@@ -23,6 +25,7 @@ from uwork_kernel.api.spawn_env import build_spawn_env_router
 from uwork_kernel.assembly.cli import load_platform_public_key
 from uwork_kernel.capability.assembly import AssemblyInput, RuntimeAssembly
 from uwork_kernel.capability.cli_runtime import CliRuntime
+from uwork_kernel.capability.hooks_dispatch import shutdown_hooks
 from uwork_kernel.capability.org import OrgFetch
 from uwork_kernel.connector.launcher import LauncherFactory
 from uwork_kernel.connector.runtime import ConnectorRuntime
@@ -37,6 +40,21 @@ from uwork_kernel.platform.runtime_auth import RuntimeAuthState
 def _reconcile_before_install(data_root: Path, account_dir: Path) -> None:
     """安装前对账（§3.7）：对账结论由恢复/outbox 消费，此处只触发。"""
     reconcile(data_root, account_dir)
+
+
+def _bind_hooks_shutdown(app: FastAPI) -> None:
+    """退出时 abort＋join 后台 async hook 任务（链式 lifespan，不阻断官方收尾）。"""
+    official_lifespan = app.router.lifespan_context
+
+    @asynccontextmanager
+    async def chained(fa_app: FastAPI) -> AsyncGenerator[None, None]:
+        async with official_lifespan(fa_app):
+            try:
+                yield
+            finally:
+                await shutdown_hooks()
+
+    app.router.lifespan_context = chained
 
 
 def register_capability_routers(
@@ -72,7 +90,9 @@ def register_capability_routers(
     app.include_router(build_capability_cleanup_router(
         data_root, account_dir=account_dir, state=assembly_input.state,
         mutation_lock=mutation_lock))
-    app.include_router(build_hooks_router(assembly_input))
+    app.include_router(build_hooks_router(
+        assembly_input, account_id=account_dir.name, mutation_lock=mutation_lock))
+    _bind_hooks_shutdown(app)
     app.include_router(build_custom_router(
         CapabilityInstaller(
             data_root, scope="account", account_dir=account_dir,

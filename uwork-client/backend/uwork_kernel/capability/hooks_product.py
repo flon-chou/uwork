@@ -1,8 +1,9 @@
-"""产品层 hooks：SessionStart / UserPromptSubmit 自挂（§3.20.8）。"""
+"""产品层 hooks：SessionStart / UserPromptSubmit 与产品挂点四事件（§3.20.8）。"""
 
 from __future__ import annotations
 
 import inspect
+import logging
 import os
 import sqlite3
 from collections.abc import Awaitable, Callable, Sequence
@@ -23,10 +24,13 @@ from uwork_kernel.capability.hooks_runtime import (
 )
 from uwork_kernel.capability.references import ReferenceDirectory
 from uwork_kernel.platform.db import connect_db
+from uwork_kernel.platform.safe_log import safe_error_name
+
+logger = logging.getLogger("uwork_kernel.capability.hooks_product")
 
 
 class ProductHooks:
-    """发送链路的用户请求级 hooks（SessionStart/UserPromptSubmit）。"""
+    """产品层 hooks：发送链路请求级事件与产品挂点事件。"""
 
     def __init__(
         self,
@@ -104,6 +108,53 @@ class ProductHooks:
             reason = "；".join(aggregate.reasons) or "hooks 拒绝本次请求"
             raise HooksDeniedError(reason)
         return list(aggregate.contexts)
+
+    async def _observe(
+        self, event: str, session_id: str, extra: dict[str, Any]
+    ) -> HookAggregate | None:
+        """观测事件统一入口：handler/派发失败放行（ADR-047），仅记安全日志。"""
+        try:
+            return await self._dispatch(event, session_id, extra)
+        except Exception as exc:
+            logger.warning(
+                "hook_observation_failed event=%s error=%s",
+                event, safe_error_name(exc),
+            )
+            return None
+
+    async def session_end(self, session_id: str, reason: str) -> None:
+        """会话删除/归档观测（reason=delete/archive）；无决策控制。"""
+        await self._observe("SessionEnd", session_id, {"reason": reason})
+
+    async def notification(
+        self, session_id: str, notification_type: str, *, message: str = ""
+    ) -> None:
+        """用户通知观测（permission_prompt/needs_input）；无决策控制。"""
+        extra: dict[str, Any] = {"notification_type": notification_type}
+        if message:
+            extra["message"] = message
+        await self._observe("Notification", session_id, extra)
+
+    async def pre_model_switch(
+        self, session_id: str, *, from_model: str | None, to_model: str
+    ) -> str | None:
+        """模型切换前运行；显式 deny 返回原因，handler/派发失败放行。"""
+        aggregate = await self._observe(
+            "PreModelSwitch", session_id,
+            {"from_model": from_model, "to_model": to_model},
+        )
+        if aggregate is None or aggregate.decision != "deny":
+            return None
+        return "；".join(aggregate.reasons) or "hooks 拒绝本次模型切换"
+
+    async def post_model_switch(
+        self, session_id: str, *, from_model: str | None, to_model: str
+    ) -> None:
+        """模型切换成功后观测；无决策控制。"""
+        await self._observe(
+            "PostModelSwitch", session_id,
+            {"from_model": from_model, "to_model": to_model},
+        )
 
 
 def append_hook_context(message: dict[str, Any], contexts: Sequence[str]) -> None:

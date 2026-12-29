@@ -95,3 +95,71 @@ async def test_session_archive_and_restore(
             listed = await client.get("/v1/sessions/archived")
             assert listed.status_code == 200, listed.text
             assert listed.json()["archived"] == []
+
+
+async def test_session_archive_emits_session_end_hook(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """归档触发 SessionEnd(reason=archive)，恢复归档不触发（§3.20.8）。"""
+    import json
+
+    monkeypatch.setenv("UWORK_DATA_ROOT", str(tmp_path / "data-root"))
+    monkeypatch.setattr(custom_models, "_STORE", None)
+    monkeypatch.setattr(custom_models, "_SECRETS", None)
+    account_dir = tmp_path / "data-root" / "accounts" / ACCOUNT
+    hooks_file = account_dir / "hooks" / "hooks.json"
+    hooks_file.parent.mkdir(parents=True, exist_ok=True)
+    hooks_file.write_text(json.dumps({"hooks": {"SessionEnd": [{"hooks": [{
+        "type": "command",
+        "command": (
+            'input=$(cat)\n'
+            'printf \'%s\\n\' "$input" >> "$HOOK_DATA/events.log"\n'
+        ),
+    }]}]}}, ensure_ascii=False), encoding="utf-8")
+    app = build_app(
+        tmp_path / "data-root",
+        secret=SECRET,
+        server_url="http://127.0.0.1:1",
+        account_id=ACCOUNT,
+    )
+    headers = {"x-uwork-kernel-ticket": sign_ticket(SECRET, ACCOUNT)}
+    async with app.router.lifespan_context(app):
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://kernel",
+            headers=headers,
+            trust_env=False,
+        ) as client:
+            await client.post("/v1/device/identity", json={
+                "account_id": ACCOUNT,
+                "device_id": DEVICE_ID,
+                "public_key_fingerprint": "ab" * 32,
+            })
+            space = await client.post("/v1/spaces", json={"name": "归档空间"})
+            space_id = space.json()["id"]
+            agent = await client.post("/agent/", json={"name": "archive-agent"})
+            session = await client.post("/sessions/", json={
+                "agent_id": agent.json()["agent_id"],
+                "name": "任务",
+                "workspace_id": WORKSPACE_ID,
+            })
+            session_id = session.json()["session_id"]
+            spaces = SpaceWorkspaceManager(account_dir)
+            prepared = spaces.prepare_session_binding(
+                space_id, owner_key=WORKSPACE_ID, workspace_id=WORKSPACE_ID
+            )
+            spaces.bind_prepared(session_id, prepared)
+            archived = await client.post(f"/v1/sessions/{session_id}/archive")
+            assert archived.status_code == 204, archived.text
+            log = account_dir / "hook-data" / "events.log"
+            events = [
+                json.loads(line)
+                for line in log.read_text(encoding="utf-8").splitlines()
+            ]
+            assert [
+                (item["hook_event_name"], item["session_id"], item["reason"])
+                for item in events
+            ] == [("SessionEnd", session_id, "archive")]
+            restored = await client.post(f"/v1/sessions/{session_id}/unarchive")
+            assert restored.status_code == 204, restored.text
+            assert len(log.read_text(encoding="utf-8").splitlines()) == 1

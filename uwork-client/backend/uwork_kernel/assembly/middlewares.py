@@ -104,6 +104,7 @@ def build_billing_middleware_factory(
     workspace_id_of: Callable[[str, str, str], Awaitable[str | None]],
     *,
     wake_gate: Any = None,
+    hooks: Any = None,
 ) -> Callable[[str, str, str], Awaitable[list[Any]]]:
     """AgentMiddlewareFactory 公开签名（create_app extra_agent_middlewares）。"""
 
@@ -112,7 +113,7 @@ def build_billing_middleware_factory(
             BillingRoundMiddleware(
                 billing, pending, coordinator, resolver, session_id, db_path, bus,
                 user_id, agent_id, workspace_id_of,
-                wake_gate=wake_gate,
+                wake_gate=wake_gate, hooks=hooks,
             )
         ]
 

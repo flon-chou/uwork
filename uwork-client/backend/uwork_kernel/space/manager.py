@@ -219,13 +219,14 @@ class SpaceWorkspaceManager(SpaceFolderManager):
             ).fetchall()
         return [{"session_id": str(r[0]), "space_id": str(r[1])} for r in rows]
 
-    def archive_session(self, session_id: str) -> None:
+    def archive_session(self, session_id: str) -> bool:
         with tx_db(self._db_path) as conn:
-            conn.execute(
+            cursor = conn.execute(
                 "UPDATE business_space_session SET archived_at=?"
                 " WHERE session_id=? AND archived_at IS NULL",
                 (datetime.now(UTC).isoformat(timespec="seconds"), session_id),
             )
+            return cursor.rowcount > 0
 
     def unarchive_session(self, session_id: str) -> None:
         with tx_db(self._db_path) as conn:

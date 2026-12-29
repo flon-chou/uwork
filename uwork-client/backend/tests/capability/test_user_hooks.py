@@ -46,15 +46,15 @@ def test_unsupported_skipped() -> None:
     p = _payload()
     hooks = p["hooks"]
     assert isinstance(hooks, dict)
-    hooks["Notification"] = [{"hooks": [{"type": "command", "command": "x"}]}]
+    hooks["SubagentStart"] = [{"hooks": [{"type": "command", "command": "x"}]}]
     groups = hooks["PostToolUse"]
     assert isinstance(groups, list)
     groups[0]["hooks"].append({"type": "http", "url": "u"})
     user_hooks.save_user_hooks(ACCOUNT, p)
     cfg = user_hooks.load_user_hooks(ACCOUNT)
-    assert any("Notification" in s for s in cfg.skipped)
+    assert any("SubagentStart" in s for s in cfg.skipped)
     assert any("http" in s or "handler:PostToolUse:0:2" in s for s in cfg.skipped)
-    assert "Notification" not in cfg.events
+    assert "SubagentStart" not in cfg.events
 
 
 def test_user_prompt_submit_default_timeout() -> None:
@@ -181,16 +181,30 @@ def test_expanded_official_events_executable() -> None:
     assert cfg.skipped == ()
 
 
-def test_product_events_recognized_but_skipped() -> None:
+def test_product_events_executable() -> None:
     user_hooks.save_user_hooks(ACCOUNT, {"hooks": {
         "SessionEnd": [{"hooks": [{"type": "command", "command": "echo end"}]}],
+        "Notification": [{"hooks": [{"type": "command", "command": "echo notify"}]}],
         "PreModelSwitch": [{"hooks": [{"type": "command", "command": "echo pre"}]}],
         "PostModelSwitch": [{"hooks": [{"type": "command", "command": "echo post"}]}],
     }})
     cfg = user_hooks.load_user_hooks(ACCOUNT)
+    assert cfg.events["SessionEnd"][0].handlers[0].command == "echo end"
+    assert cfg.events["Notification"][0].handlers[0].command == "echo notify"
+    assert cfg.events["PreModelSwitch"][0].handlers[0].command == "echo pre"
+    assert cfg.events["PostModelSwitch"][0].handlers[0].command == "echo post"
+    assert cfg.skipped == ()
+    assert len(user_hooks.EXECUTABLE_HOOK_EVENTS) == 15
+
+
+def test_subagent_events_recognized_but_skipped() -> None:
+    user_hooks.save_user_hooks(ACCOUNT, {"hooks": {
+        "SubagentStart": [{"hooks": [{"type": "command", "command": "echo start"}]}],
+        "SubagentStop": [{"hooks": [{"type": "command", "command": "echo stop"}]}],
+    }})
+    cfg = user_hooks.load_user_hooks(ACCOUNT)
     assert cfg.events == {}
-    assert set(cfg.skipped) == {
-        "event:SessionEnd", "event:PreModelSwitch", "event:PostModelSwitch"}
+    assert set(cfg.skipped) == {"event:SubagentStart", "event:SubagentStop"}
 
 
 def test_non_tool_event_matcher_ignored() -> None:

@@ -181,10 +181,6 @@ def build_app(
             billing=billing, pending=pending_store, coordinator=coordinator,
             db_path=platform_db,
         )
-        billing_factory = build_billing_middleware_factory(
-            billing, pending_store, coordinator, resolver, platform_db, message_bus,
-            workspace_id_of, wake_gate=wake_gate,
-        )
         memory_registry, memory_factory = build_account_memory_wiring(
             account_dir, spaces_manager, server_url, auth_state)
         attachment_assembly = build_attachment_assembly(
@@ -275,6 +271,10 @@ def build_app(
             spaces=spaces_manager)
         product_hooks = ProductHooks.from_assembly(
             assembly_input, db_path=platform_db, references=references)
+        billing_factory = build_billing_middleware_factory(
+            billing, pending_store, coordinator, resolver, platform_db, message_bus,
+            workspace_id_of, wake_gate=wake_gate, hooks=product_hooks,
+        )
         skill_store = SkillStore(
             runtime_paths.account_skills_dir(account_id), references)
         capability_round_factory = build_capability_round_factory(
@@ -403,7 +403,8 @@ def build_app(
     if account_id is not None:
         app.add_middleware(PermissionModeWhitelistFilter)
         assert spaces_manager is not None  # 账号运行时必建（上文分支）
-        app.include_router(build_spaces_router(spaces_manager))
+        app.include_router(
+            build_spaces_router(spaces_manager, hooks=product_hooks))
         assert memory_registry is not None
         assert aux_round is not None
         app.include_router(build_dream_wiring(
@@ -419,6 +420,7 @@ def build_app(
                 ),
                 cloud=billing,
                 memory=memory_registry,
+                hooks=product_hooks,
             )
         )
         assert custom_store is not None

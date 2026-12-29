@@ -72,7 +72,7 @@
 
 **为什么成立**：官方每轮重建 Agent 与模型实例（`_chat.py:1162`）；模型参数在调用时读取（如 `_dashscope/_model.py:258`）；在 `next_handler()` 之前改写即生效。
 
-**模型切换（用户改选模型）是唯一例外**：仍走官方 PATCH。渲染层只传 `model_id`，内核经 `PATCH /v1/sessions/{session_id}/model`（§8.14）按 `model_id` 解析配置后做官方 PATCH 整对象替换（类型/凭证引用/模型/参数四字段全量）。主进程返回五结果 `applied|conflict|invalid|not_found|failed`，分别对应 200/409/422/404/502。客户端四呈现：`applied`→立即显示新模型、下一轮生效；`conflict`→「本轮不可切换，请结束后重试」并回落实际值；`invalid`→「参数无效」；`not_found/failed`→「切换未生效」及原因。后三类不改本地状态、不排队、不自动重试；下一轮 `REPLY_START` 一律显示实际值。
+**模型切换（用户改选模型）是唯一例外**：仍走官方 PATCH。渲染层只传 `model_id`，内核经 `PATCH /v1/sessions/{session_id}/model`（§8.14）按 `model_id` 解析配置后做官方 PATCH 整对象替换（类型/凭证引用/模型/参数四字段全量）。主进程返回五结果 `applied|conflict|invalid|not_found|failed`，分别对应 200/409/422/404/502；`PreModelSwitch` hook 显式 `deny` 另返回 `denied`（403，携带拒绝原因，不改会话配置、不落排队）。客户端四呈现：`applied`→立即显示新模型、下一轮生效；`conflict`→「本轮不可切换，请结束后重试」并回落实际值；`invalid`→「参数无效」；`not_found/failed`→「切换未生效」及原因。后三类不改本地状态、不排队、不自动重试；下一轮 `REPLY_START` 一律显示实际值。
 
 ## 9.4 上下文窗口：换算与钳位
 

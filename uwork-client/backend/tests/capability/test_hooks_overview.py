@@ -158,6 +158,30 @@ def test_user_row_in_overview(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
     assert handlers[1]["enabled"] is True
 
 
+def test_user_row_projects_extended_events_and_subagent_skipped(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """用户级行按生命周期序投影 15 可执行事件；子代理事件仍入 skipped 披露。"""
+    assembly = _assembly(tmp_path, monkeypatch)
+    handler = [{"hooks": [{"type": "command", "command": "echo hi"}]}]
+    save_user_hooks(ACCOUNT, {"hooks": {
+        "PostModelSwitch": handler,
+        "SessionEnd": handler,
+        "Notification": handler,
+        "PreModelSwitch": handler,
+        "PreCompact": handler,
+        "SubagentStart": handler,
+        "SubagentStop": handler,
+    }})
+    overview = hooks_overview(assembly, ACCOUNT)
+    row = overview["hooks"][0]
+    assert [e["event"] for e in row["events"]] == [
+        "PreCompact", "SessionEnd", "Notification", "PreModelSwitch", "PostModelSwitch",
+    ]
+    assert set(row["skipped"]) == {"event:SubagentStart", "event:SubagentStop"}
+    assert "user:event:SubagentStart" in overview["skipped"]
+
+
 def test_user_outer_invalid_only_disables_user_source(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

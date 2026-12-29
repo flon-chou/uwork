@@ -17,7 +17,6 @@ from pathlib import Path
 from typing import Any
 
 from uwork_kernel.capability.hooks_manifest import (
-    HOOK_EVENTS,
     HooksManifestError,
     resolve_command,
 )
@@ -32,18 +31,21 @@ from uwork_kernel.platform.errors import CodeMessageError
 USER_HOOKS_CONFIG_INVALID = "USER_HOOKS_CONFIG_INVALID"
 
 # Claude Code 方言事件识别集（保存可写入）；运行时仅 EXECUTABLE_HOOK_EVENTS 可执行，
-# 其余（产品挂点事件/待接缝子代理等）load 时 skipped 披露（ADR-047）
+# 其余（待接缝子代理等）load 时 skipped 披露（ADR-047）
 CLAUDE_HOOK_EVENTS = frozenset({
     "SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop",
     "PostToolUseFailure", "PermissionRequest", "PreCompact", "PostCompact",
-    "StopFailure", "Interrupt", "SubagentStop", "SessionEnd", "Notification",
+    "StopFailure", "Interrupt", "SubagentStart", "SubagentStop", "SessionEnd",
+    "Notification", "PreModelSwitch", "PostModelSwitch",
+})
+# 插件源恒 Agent Plugins 标准五事件；用户源扩展事件按生命周期序（15 事件，ADR-047）
+USER_HOOK_EVENT_ORDER: tuple[str, ...] = (
+    "SessionStart", "UserPromptSubmit", "PreToolUse", "PermissionRequest",
+    "PostToolUse", "PostToolUseFailure", "PreCompact", "PostCompact",
+    "Stop", "StopFailure", "Interrupt", "SessionEnd", "Notification",
     "PreModelSwitch", "PostModelSwitch",
-})
-# 插件源恒 Agent Plugins 标准五事件；用户源额外可执行官方接缝六事件
-EXECUTABLE_HOOK_EVENTS = frozenset(HOOK_EVENTS) | frozenset({
-    "PostToolUseFailure", "PermissionRequest", "PreCompact", "PostCompact",
-    "StopFailure", "Interrupt",
-})
+)
+EXECUTABLE_HOOK_EVENTS = frozenset(USER_HOOK_EVENT_ORDER)
 _DEFAULT_TIMEOUT = 600.0
 _USER_PROMPT_TIMEOUT = 30.0
 _MAX_TIMEOUT = 600

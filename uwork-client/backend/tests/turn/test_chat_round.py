@@ -529,6 +529,14 @@ REJECTED = httpx.Response(402, json={
 }, headers={"content-type": "application/problem+json"})
 
 
+class _RecordingHooks:
+    def __init__(self) -> None:
+        self.notifications: list[tuple[str, str]] = []
+
+    async def notification(self, session_id: str, notification_type: str) -> None:
+        self.notifications.append((session_id, notification_type))
+
+
 class MiddlewareRig:
     """官方事件流替身：按脚本吐事件，记录放行序与已 yield 序。"""
 
@@ -546,12 +554,14 @@ class MiddlewareRig:
         coordinator: RoundCloseCoordinator | None = None,
         wake_gate: Any | None = None,
         bus: Any | None = None,
+        hooks: Any | None = None,
     ) -> None:
         self.billing = billing
         self.events = events
         self.inputs = inputs
         self.store = store
         self.db = db
+        self.hooks = hooks
         self.model = agent_model if agent_model is not None else SimpleModel()
         self.agent_instance = SimpleAgent(self.model)
         if coordinator is None:
@@ -578,7 +588,7 @@ class MiddlewareRig:
         return BillingRoundMiddleware(
             self.billing, self.store, self.coordinator, self.resolver, SESSION,
             self.db, self._bus, USER, AGENT, _workspace_id_of,
-            wake_gate=self._wake_gate,
+            wake_gate=self._wake_gate, hooks=self.hooks,
         )
 
     async def run(self) -> list[Any]:
@@ -794,6 +804,24 @@ async def test_unknown_precheck_emits_unknown_and_stops(
     ]
     assert kinds[-1] == "chat_admission_unknown"
     assert rig.released == ["REPLY_START"]  # 未知不放行模型/工具事件
+
+
+async def test_parked_events_emit_notification_hook(
+    store: PendingReplyStore, db: Path
+) -> None:
+    """权限 ASK 与 AskUser 挂起向 Notification hook 发对应通知类型（§3.20.8）。"""
+    billing = PrecheckCloud(ACCEPTED)
+    hooks = _RecordingHooks()
+    rig = MiddlewareRig(
+        billing, store, db,
+        [TEXT, Event("REQUIRE_USER_CONFIRM"), Event("REQUIRE_EXTERNAL_EXECUTION")],
+        hooks=hooks,
+    )
+    await rig.run()
+    assert hooks.notifications == [
+        (SESSION, "permission_prompt"),
+        (SESSION, "needs_input"),
+    ]
 
 
 async def test_user_confirm_marks_local_awaiting_and_cloud_best_effort(

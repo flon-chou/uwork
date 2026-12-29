@@ -19,7 +19,11 @@ from uwork_kernel.capability.hooks_manifest import (
 from uwork_kernel.capability.hooks_registry import inspect_hook_plugins
 from uwork_kernel.capability.hooks_runtime import HOOK_TIMEOUT_SECONDS
 from uwork_kernel.capability.plugin_manifest import component_binding_id
-from uwork_kernel.capability.user_hooks import UserHooksError, load_user_hooks
+from uwork_kernel.capability.user_hooks import (
+    USER_HOOK_EVENT_ORDER,
+    UserHooksError,
+    load_user_hooks,
+)
 
 if TYPE_CHECKING:
     from uwork_kernel.capability.assembly import AssemblyInput
@@ -133,7 +137,7 @@ def _user_overview_row(account_id: str) -> tuple[dict[str, object], list[str]]:
     row["skipped"] = list(cfg.skipped)
     # 单源派生：与运行时加载共用 load_user_hooks（仅可执行 handler、原始位置键），不双读文件
     events: list[dict[str, object]] = []
-    for event in HOOK_EVENTS:
+    for event in USER_HOOK_EVENT_ORDER:
         handlers: list[dict[str, object]] = []
         for group in cfg.events.get(event, ()):
             for uh in group.handlers:

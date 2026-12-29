@@ -35,6 +35,7 @@ def build_spaces_delete_router(
     official: Any,
     cloud: Any = None,
     memory: Any = None,
+    hooks: Any = None,
 ) -> APIRouter:
     """``official``＝删除服务协议（生产经 ``OfficialDeleteGateway`` 适配 ``OfficialClient``）。"""
     sessions, spaces = build_delete_services(
@@ -43,6 +44,7 @@ def build_spaces_delete_router(
         official=official,
         cloud=cloud,
         memory=memory,
+        hooks=hooks,
     )
     router = APIRouter()
 

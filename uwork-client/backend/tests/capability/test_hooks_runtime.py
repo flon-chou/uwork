@@ -22,6 +22,7 @@ from uwork_kernel.capability.hooks_runtime import (
     hook_env,
     merge_hook_results,
     run_hook,
+    validate_hook_output,
 )
 from uwork_kernel.sandbox.base import SandboxResult
 
@@ -327,6 +328,61 @@ def test_merge_stop_collects_all_reasons_and_ignores_failures() -> None:
     agg = merge_hook_results("Stop", results)
     assert agg.decision == "continue" and agg.reasons == ("r1", "r2")
     assert agg.failed
+
+
+def test_validate_hook_output_expanded_observations() -> None:
+    for event in (
+        "PostToolUseFailure", "PreCompact", "PostCompact", "StopFailure", "Interrupt",
+    ):
+        assert validate_hook_output(event, b'{"additional_context":"x"}') == (
+            {"additional_context": "x"}, None)
+        assert validate_hook_output(event, b"{}") == (None, "invalid_output")
+        assert validate_hook_output(
+            event, b'{"decision":"allow"}') == (None, "invalid_output")
+
+
+def test_validate_hook_output_permission_request() -> None:
+    assert validate_hook_output("PermissionRequest", b'{"decision":"allow"}') == (
+        {"decision": "allow"}, None)
+    assert validate_hook_output(
+        "PermissionRequest", b'{"decision":"deny","reason":"no"}'
+    ) == ({"decision": "deny", "reason": "no"}, None)
+    assert validate_hook_output("PermissionRequest", b"{}") == (None, "invalid_output")
+    assert validate_hook_output(
+        "PermissionRequest", b'{"decision":"ask"}') == (None, "invalid_output")
+    assert validate_hook_output(
+        "PermissionRequest", b'{"decision":"deny"}') == (None, "invalid_output")
+
+
+def test_merge_observation_events_collect_contexts() -> None:
+    from uwork_kernel.capability.hooks_runtime import HookResult
+
+    for event in (
+        "PostToolUseFailure", "PreCompact", "PostCompact", "StopFailure", "Interrupt",
+    ):
+        results = [
+            HookResult(True, {"additional_context": "c1"}),
+            HookResult(True, None),
+            HookResult(True, {"additional_context": "c2"}),
+        ]
+        agg = merge_hook_results(event, results)
+        assert agg.contexts == ("c1", "c2")
+        assert agg.decision is None
+
+
+def test_merge_permission_request_allow_and_deny() -> None:
+    from uwork_kernel.capability.hooks_runtime import HookResult
+
+    allowed = merge_hook_results(
+        "PermissionRequest", [HookResult(True, {"decision": "allow"})])
+    assert allowed.decision == "allow" and allowed.reasons == ()
+    denied = merge_hook_results("PermissionRequest", [
+        HookResult(True, {"decision": "allow"}),
+        HookResult(True, {"decision": "deny", "reason": "blocked"}),
+    ])
+    assert denied.decision == "deny" and denied.reasons == ("blocked",)
+    empty = merge_hook_results("PermissionRequest", [HookResult(True, None)])
+    assert empty.decision is None
 
 
 def test_merge_session_and_post_contexts_ignore_pair() -> None:

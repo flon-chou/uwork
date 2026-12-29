@@ -1,16 +1,20 @@
 """WebFetch 网络层：匿名 HTTP GET、超时分离、内容类型/大小上限与失败分类。
 
-按 QwenPaw 口径只校验 http/https 与主机名并跟随重定向；不拦截本机/内网地址。
-不自动重试、不关闭 TLS 校验重试（避免静默弱化安全面）；失败只以分类摘要
-回传，不把异常原文或响应正文带入回执与日志。
+目标地址复用云端 ``SourceHttpClient`` 判据：拒绝回环/私网/链路本地/云元数据/CGNAT/
+基准段/IPv6 ULA/IPv4-mapped 内嵌私网等地址；重定向手动逐跳跟随（最多 5 跳）并逐跳
+重验（先验后连）。不自动重试、不关闭 TLS 校验重试（避免静默弱化安全面）；失败只以
+分类摘要回传，不把异常原文或响应正文带入回执与日志。
 """
 
 from __future__ import annotations
 
+import ipaddress
 import re
+import socket
 import ssl
+from collections.abc import Callable
 from dataclasses import dataclass
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 
 import httpx
 
@@ -18,6 +22,11 @@ import httpx
 WEB_FETCH_TIMEOUT = httpx.Timeout(connect=5.0, read=15.0, write=10.0, pool=5.0)
 WEB_FETCH_MAX_BYTES = 5 * 1024 * 1024
 WEB_FETCH_ERROR_MAX_CHARS = 300
+MAX_REDIRECTS = 5
+_REDIRECT_STATUS = frozenset({301, 302, 303, 307, 308})
+_BLOCKED_MESSAGE = "目标地址不被允许（内网/回环/元数据等目标已拒）"
+_IPLiteral = ipaddress.IPv4Address | ipaddress.IPv6Address
+HostResolver = Callable[[str], list[str]]
 _FETCH_HEADERS = {
     "User-Agent": (
         "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
@@ -46,8 +55,73 @@ class FetchedPage:
     html: str
 
 
-def validate_url(raw: str) -> str:
-    """按 QwenPaw 口径校验 URL：非空且为带主机名的 http/https 地址。"""
+def _allowed_ip(address: _IPLiteral) -> bool:
+    """与云端 SourceHttpClient.allowedAddress 同判据（IPv4-mapped 按内嵌 IPv4 判定）。"""
+    if isinstance(address, ipaddress.IPv6Address):
+        if address.ipv4_mapped is not None:
+            return _allowed_ip(address.ipv4_mapped)
+        if (address.is_loopback or address.is_unspecified
+                or address.is_link_local or address.is_site_local
+                or address.is_multicast):
+            return False
+        if (address.packed[0] & 0xFE) == 0xFC:  # fc00::/7（含云元数据 IPv6 ULA）
+            return False
+        return True
+    if (address.is_loopback or address.is_unspecified
+            or address.is_link_local or address.is_multicast
+            or address.is_private):
+        return False
+    first, second = address.packed[0], address.packed[1]
+    if first == 0:  # 0.0.0.0/8（本网络）
+        return False
+    if first == 100 and (second & 0xC0) == 64:  # 100.64.0.0/10（CGNAT）
+        return False
+    if first == 198 and (second & 0xFE) == 18:  # 198.18.0.0/15（基准测试）
+        return False
+    return True
+
+
+def allowed_address(raw: str) -> bool:
+    """单个 IP 字面量准入判定（非 IP 返回 False）。"""
+    try:
+        address = ipaddress.ip_address(raw)
+    except ValueError:
+        return False
+    return _allowed_ip(address)
+
+
+def _parse_ip_literal(host: str) -> _IPLiteral | None:
+    try:
+        return ipaddress.ip_address(host)
+    except ValueError:
+        return None
+
+
+def system_resolve(host: str) -> list[str]:
+    """系统 DNS 解析（测试经注入 resolver 替换，保持离线确定性）。"""
+    try:
+        infos = socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)
+    except OSError:
+        return []
+    addresses: list[str] = []
+    for info in infos:
+        addr = info[4][0]
+        if isinstance(addr, str) and addr not in addresses:
+            addresses.append(addr)
+    return addresses
+
+
+def _validate_resolved_host(host: str, resolve: HostResolver) -> None:
+    addresses = resolve(host)
+    if not addresses:
+        raise FetchFailure("network", "网络连接失败")
+    for raw_address in addresses:
+        if not allowed_address(raw_address):
+            raise FetchFailure("invalid", _BLOCKED_MESSAGE)
+
+
+def validate_url(raw: str, *, resolve: HostResolver | None = None) -> str:
+    """校验 URL 与目标地址：http/https＋主机名，拒本机/内网/元数据等目标。"""
     target = raw.strip()
     if not target:
         raise FetchFailure("invalid", "url 为空")
@@ -57,6 +131,18 @@ def validate_url(raw: str) -> str:
         raise FetchFailure("invalid", "URL 无法解析") from exc
     if parts.scheme.lower() not in ("http", "https") or not parts.hostname:
         raise FetchFailure("invalid", "仅支持带主机名的 http/https URL")
+    host = parts.hostname.rstrip(".")
+    if not host:
+        raise FetchFailure("invalid", "仅支持带主机名的 http/https URL")
+    literal = _parse_ip_literal(host)
+    if literal is not None:
+        if not _allowed_ip(literal):
+            raise FetchFailure("invalid", _BLOCKED_MESSAGE)
+        return target
+    if host.lower() == "localhost" or host.lower().endswith(".localhost"):
+        raise FetchFailure("invalid", _BLOCKED_MESSAGE)
+    if resolve is not None:
+        _validate_resolved_host(host, resolve)
     return target
 
 
@@ -64,43 +150,64 @@ async def fetch_page(
     url: str,
     *,
     transport: httpx.AsyncBaseTransport | None = None,
+    resolve: HostResolver | None = None,
 ) -> FetchedPage:
-    """抓取页面文本；内容类型/状态码/大小校验不通过抛 ``FetchFailure``。"""
-    target = validate_url(url)
+    """抓取页面文本；重定向逐跳重验目标地址；失败分类抛 ``FetchFailure``。
+
+    注入自定义 transport（测试桩）且未显式给 resolver 时跳过 DNS 解析校验；
+    真实网络路径始终解析主机并拒绝内网/回环等地址。
+    """
+    resolver = resolve
+    if resolver is None and transport is None:
+        resolver = system_resolve
+    current = validate_url(url, resolve=resolver)
     async with httpx.AsyncClient(
         timeout=WEB_FETCH_TIMEOUT,
-        follow_redirects=True,
+        follow_redirects=False,
         transport=transport,
         trust_env=False,
     ) as client:
-        async with client.stream("GET", target, headers=_FETCH_HEADERS) as response:
-            status = response.status_code
-            if not 200 <= status < 300:
-                reason = response.reason_phrase or ""
-                detail = f"HTTP {status} {reason}".strip()
-                raise FetchFailure("http", detail)
-            raw_content_type = response.headers.get("content-type") or ""
-            content_type = raw_content_type.split(";", 1)[0].strip().lower()
-            if content_type and not content_type.startswith(
-                _ALLOWED_CONTENT_PREFIXES
-            ):
-                raise FetchFailure(
-                    "content", f"不支持的内容类型：{content_type[:80]}"
-                )
-            declared = response.headers.get("content-length")
-            if declared is not None:
-                try:
-                    if int(declared) > WEB_FETCH_MAX_BYTES:
+        for hop in range(MAX_REDIRECTS + 1):
+            async with client.stream("GET", current, headers=_FETCH_HEADERS) as response:
+                status = response.status_code
+                if status in _REDIRECT_STATUS:
+                    location = response.headers.get("location")
+                    if location:
+                        if hop == MAX_REDIRECTS:
+                            raise FetchFailure("http", "重定向次数过多")
+                        try:
+                            next_url = urljoin(str(response.url), location)
+                        except ValueError as exc:
+                            raise FetchFailure("invalid", "URL 无法解析") from exc
+                        current = validate_url(next_url, resolve=resolver)
+                        continue
+                if not 200 <= status < 300:
+                    reason = response.reason_phrase or ""
+                    detail = f"HTTP {status} {reason}".strip()
+                    raise FetchFailure("http", detail)
+                raw_content_type = response.headers.get("content-type") or ""
+                content_type = raw_content_type.split(";", 1)[0].strip().lower()
+                if content_type and not content_type.startswith(
+                    _ALLOWED_CONTENT_PREFIXES
+                ):
+                    raise FetchFailure(
+                        "content", f"不支持的内容类型：{content_type[:80]}"
+                    )
+                declared = response.headers.get("content-length")
+                if declared is not None:
+                    try:
+                        if int(declared) > WEB_FETCH_MAX_BYTES:
+                            raise FetchFailure("too_large", "页面内容超过 5 MiB 上限")
+                    except ValueError:
+                        pass
+                buffer = bytearray()
+                async for chunk in response.aiter_bytes():
+                    if len(buffer) + len(chunk) > WEB_FETCH_MAX_BYTES:
                         raise FetchFailure("too_large", "页面内容超过 5 MiB 上限")
-                except ValueError:
-                    pass
-            buffer = bytearray()
-            async for chunk in response.aiter_bytes():
-                if len(buffer) + len(chunk) > WEB_FETCH_MAX_BYTES:
-                    raise FetchFailure("too_large", "页面内容超过 5 MiB 上限")
-                buffer.extend(chunk)
-            html = _decode_body(bytes(buffer), response.charset_encoding)
-            return FetchedPage(url=str(response.url), html=html)
+                    buffer.extend(chunk)
+                html = _decode_body(bytes(buffer), response.charset_encoding)
+                return FetchedPage(url=str(response.url), html=html)
+    raise FetchFailure("http", "重定向次数过多")
 
 
 def _meta_charset(body: bytes) -> str | None:

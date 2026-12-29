@@ -1,6 +1,7 @@
 """内置 WebFetch 工具：只读公网网页抓取（参考 Workdeck / QwenPaw 实现）。
 
-- URL 校验与重定向跟随按 QwenPaw 口径（仅 http/https＋主机名，不拦截本机/内网）；
+- URL 校验拒绝本机/内网/链路本地/云元数据等目标（复用云端 SourceHttpClient 判据），
+  重定向逐跳重验；
 - 回执治理取 Workdeck 口径：单回执 20,000 字符窗口，截断尾部标记总量与
   ``start_index`` 续读偏移；失败回执 ≤300 字符单行（主机名＋原因分类）；
 - 只读工具经官方 PermissionEngine 只读快路径自动放行（``PASSTHROUGH``），

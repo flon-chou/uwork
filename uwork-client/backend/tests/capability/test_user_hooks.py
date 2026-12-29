@@ -163,3 +163,12 @@ def test_load_skips_invalid_handler_fields() -> None:
     groups = cfg.events["PreToolUse"]
     assert len(groups) == 1
     assert groups[0].handlers[0].command == "ok"
+
+
+def test_non_tool_event_matcher_ignored() -> None:
+    """非工具事件 matcher 忽略：非法正则不拒保存、加载不跳过整组（§3.20.8）。"""
+    user_hooks.save_user_hooks(ACCOUNT, {"hooks": {"SessionStart": [
+        {"matcher": "([", "hooks": [{"type": "command", "command": "echo hi"}]}]}})
+    cfg = user_hooks.load_user_hooks(ACCOUNT)
+    assert cfg.events["SessionStart"][0].handlers[0].command == "echo hi"
+    assert not any("matcher:SessionStart" in s for s in cfg.skipped)

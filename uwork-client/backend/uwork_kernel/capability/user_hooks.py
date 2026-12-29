@@ -21,7 +21,11 @@ from uwork_kernel.capability.hooks_manifest import (
     HooksManifestError,
     resolve_command,
 )
-from uwork_kernel.capability.hooks_matcher import Matcher, normalize_matcher
+from uwork_kernel.capability.hooks_matcher import (
+    TOOL_MATCH_EVENTS,
+    Matcher,
+    normalize_matcher,
+)
 from uwork_kernel.platform import runtime_paths
 from uwork_kernel.platform.errors import CodeMessageError
 
@@ -58,12 +62,15 @@ class UserHandler:
     timeout: float
     is_async: bool
     enabled: bool
+    group: int = 0
+    handler: int = 0
 
 
 @dataclass(frozen=True)
 class UserGroup:
     matcher: Matcher
     handlers: tuple[UserHandler, ...]
+    matcher_raw: str | None = None
 
 
 @dataclass(frozen=True)
@@ -74,13 +81,6 @@ class UserHooksConfig:
 
 def _hooks_root(account_id: str) -> Path:
     return runtime_paths.account_user_hooks_file(account_id).parent
-
-
-def resolve_timeout(event: str, raw: object) -> float:
-    """timeout 解析：合法正整数≤600 取值，否则随事件默认（UserPromptSubmit 30 其余 600）。"""
-    if isinstance(raw, int) and not isinstance(raw, bool) and 1 <= raw <= _MAX_TIMEOUT:
-        return float(raw)
-    return _USER_PROMPT_TIMEOUT if event == "UserPromptSubmit" else _DEFAULT_TIMEOUT
 
 
 def _read_raw(account_id: str) -> dict[str, Any] | None:
@@ -166,7 +166,8 @@ def save_user_hooks(account_id: str, payload: dict[str, Any]) -> dict[str, Any]:
         for gi, group in enumerate(members):
             if not isinstance(group, dict):
                 raise UserHooksError(f"group:{event}:{gi}")
-            _validate_matcher(group.get("matcher"), event, gi)
+            if event in TOOL_MATCH_EVENTS:
+                _validate_matcher(group.get("matcher"), event, gi)
             handlers = group.get("hooks")
             if not isinstance(handlers, list):
                 raise UserHooksError(f"group:{event}:{gi}")
@@ -185,7 +186,7 @@ def save_user_hooks(account_id: str, payload: dict[str, Any]) -> dict[str, Any]:
 
 
 def _parse_user_handler(
-    raw: Any, event: str, root: Path, state: dict[str, Any], key: str
+    raw: Any, event: str, root: Path, state: dict[str, Any], gi: int, hi: int
 ) -> UserHandler | None:
     if not isinstance(raw, dict) or raw.get("type") != "command":
         return None
@@ -221,11 +222,11 @@ def _parse_user_handler(
     is_async = raw.get("async", False)
     if not isinstance(is_async, bool):
         return None
-    enabled_raw = state.get(key, True)
+    enabled_raw = state.get(f"{event}:{gi}:{hi}", True)
     enabled = enabled_raw if isinstance(enabled_raw, bool) else True
     return UserHandler(
         command=command, args=args, shell=shell, timeout=timeout,
-        is_async=is_async, enabled=enabled,
+        is_async=is_async, enabled=enabled, group=gi, handler=hi,
     )
 
 
@@ -251,20 +252,27 @@ def load_user_hooks(account_id: str) -> UserHooksConfig:
             if not isinstance(group, dict) or not isinstance(group.get("hooks"), list):
                 skipped.append(f"group:{event}:{gi}")
                 continue
-            try:
-                matcher = normalize_matcher(group.get("matcher"))
-            except re.error:
-                skipped.append(f"matcher:{event}:{gi}")
-                continue
+            # matcher 仅工具事件按工具名匹配；其余事件忽略（不校验语法、不因非法正则跳过整组）
+            if event in TOOL_MATCH_EVENTS:
+                try:
+                    matcher = normalize_matcher(group.get("matcher"))
+                except re.error:
+                    skipped.append(f"matcher:{event}:{gi}")
+                    continue
+            else:
+                matcher = Matcher("all")
+            raw_matcher = group.get("matcher")
+            matcher_raw = raw_matcher if isinstance(raw_matcher, str) else None
             handlers: list[UserHandler] = []
             for hi, rh in enumerate(group["hooks"]):
-                parsed = _parse_user_handler(rh, event, root, state, f"{event}:{gi}:{hi}")
+                parsed = _parse_user_handler(rh, event, root, state, gi, hi)
                 if parsed is None:
                     skipped.append(f"handler:{event}:{gi}:{hi}")
                     continue
                 handlers.append(parsed)
             if handlers:
-                groups.append(UserGroup(matcher=matcher, handlers=tuple(handlers)))
+                groups.append(UserGroup(
+                    matcher=matcher, handlers=tuple(handlers), matcher_raw=matcher_raw))
         if groups:
             events[event] = tuple(groups)
     return UserHooksConfig(events=events, skipped=tuple(skipped))

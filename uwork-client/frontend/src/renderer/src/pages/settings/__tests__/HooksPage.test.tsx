@@ -232,4 +232,43 @@ describe("Hooks 设置页（统一聚合＋用户级增删改）", () => {
     await waitFor(() => expect(hooksUserSaveBridge).toHaveBeenCalledTimes(2));
     expect(hooksUserSaveBridge.mock.calls[1][0]).toEqual(firstPayload);
   });
+
+  it("编辑保留手改 handler 的额外键（合并而非整对象替换）", async () => {
+    hooksUserBridge.mockResolvedValue({
+      status: 200,
+      body: {
+        hooks: { PostToolUse: [{ matcher: "Write", hooks: [
+          { type: "command", command: "echo hi", custom: "keep" },
+        ] }] },
+        state: {},
+      },
+    });
+    stubBridge();
+    renderPage();
+    const postSection = (await screen.findByRole("heading", { name: "PostToolUse" }))
+      .closest("section") as HTMLElement;
+    await userEvent.click(within(postSection).getByRole("button", { name: "编辑钩子 echo hi" }));
+    const dialog = await screen.findByRole("dialog");
+    const commandInput = within(dialog).getByRole("textbox", { name: "命令" });
+    await userEvent.clear(commandInput);
+    await userEvent.type(commandInput, "echo edited");
+    await userEvent.click(within(dialog).getByRole("button", { name: /保\s*存/ }));
+    await waitFor(() => expect(hooksUserSaveBridge).toHaveBeenCalled());
+    const handler = hooksUserSaveBridge.mock.calls[0][0].hooks.PostToolUse[0].hooks[0];
+    expect(handler.command).toBe("echo edited");
+    expect(handler.custom).toBe("keep");
+  });
+
+  it("exec 形态相对路径越界展示字段级错误（与服务端同规则）", async () => {
+    stubBridge();
+    renderPage();
+    await screen.findByRole("heading", { name: "PostToolUse" });
+    await userEvent.click(screen.getByRole("button", { name: "新增钩子" }));
+    const dialog = await screen.findByRole("dialog");
+    await userEvent.type(within(dialog).getByRole("textbox", { name: "命令" }), "./../evil");
+    await userEvent.type(within(dialog).getByRole("textbox", { name: "参数" }), "x");
+    await userEvent.click(within(dialog).getByRole("button", { name: /保\s*存/ }));
+    expect(await within(dialog).findByText(/相对路径须留在 hooks 目录内/)).toBeInTheDocument();
+    expect(hooksUserSaveBridge).not.toHaveBeenCalled();
+  });
 });

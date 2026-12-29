@@ -52,6 +52,7 @@ const MESSAGES: Record<string, string> = {
   CHAT_BRANCH_CONFLICT: "当前任务暂不能创建分支任务，请稍后重试。",
   CHAT_BRANCH_FAILED: "创建分支任务失败，请重试。",
   HOOKS_REQUEST_DENIED: "本次请求被拒绝，请调整后重试。",
+  USER_HOOKS_CONFIG_INVALID: "用户级 hooks 配置不符合要求，请检查后再保存。",
   DEVICE_REGISTRATION_FAILED: "设备身份初始化或登记失败，请重试。",
   LOCAL_DEVICE_IDENTITY_MISMATCH: "本机设备身份与已有记录不一致，请恢复设备密钥后重试。",
   LOCAL_DEVICE_ACCOUNT_CONFLICT: "该账号已绑定其他云端设备，请先注销旧设备。",

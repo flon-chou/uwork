@@ -72,8 +72,15 @@ function validateForm(fields: HookFormFields): Record<string, string> {
   const args = fields.args.split("\n").map((line) => line.trim()).filter((line) => line !== "");
   if (command === "") {
     errors.command = "命令不能为空";
-  } else if (args.length > 0 && /\s/.test(command)) {
-    errors.command = "带参数时命令须为单个可执行名（不含空格）";
+  } else if (args.length > 0) {
+    if (/\s/.test(command)) {
+      errors.command = "带参数时命令须为单个可执行名（不含空格）";
+    } else if (command.startsWith("./")) {
+      const rest = command.slice(2);
+      if (rest === "" || rest.startsWith("/") || rest.split("/").includes("..")) {
+        errors.command = "相对路径须留在 hooks 目录内（不含 ..）";
+      }
+    }
   }
   if (fields.timeout !== null && (!Number.isInteger(fields.timeout)
     || fields.timeout < 1 || fields.timeout > 600)) {
@@ -311,7 +318,18 @@ export function HooksPage() {
       if (group !== undefined) {
         if (matcher !== "") group.matcher = matcher;
         else delete group.matcher;
-        group.hooks[target.handler] = handler;
+        // 合并保留手改 handler 的额外键，仅覆盖表单管理字段；清空项删除而非留旧值
+        const existing = group.hooks[target.handler];
+        const merged: Record<string, unknown> = {
+          ...(typeof existing === "object" && existing !== null && !Array.isArray(existing)
+            ? existing as Record<string, unknown>
+            : {}),
+          ...handler,
+        };
+        if (args.length === 0) delete merged.args;
+        if (fields.timeout === null) delete merged.timeout;
+        if (!fields.async) delete merged.async;
+        group.hooks[target.handler] = merged;
       }
     }
     setModalOpen(false);
@@ -416,8 +434,11 @@ export function HooksPage() {
                 <SettingsSection key={event} title={event}>
                   <SettingsCard>
                     {userHandlers.map((handler) => {
-                      const gi = handler.group ?? 0;
-                      const hi = handler.handler ?? 0;
+                      if (typeof handler.group !== "number" || typeof handler.handler !== "number") {
+                        return null;
+                      }
+                      const gi = handler.group;
+                      const hi = handler.handler;
                       const enabled = draft.state[`${event}:${gi}:${hi}`] !== false;
                       const summary = commandSummary(handler);
                       return (

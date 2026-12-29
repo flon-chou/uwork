@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from uwork_kernel.capability.hooks_manifest import (
     HOOK_EVENTS,
@@ -19,12 +19,7 @@ from uwork_kernel.capability.hooks_manifest import (
 from uwork_kernel.capability.hooks_registry import inspect_hook_plugins
 from uwork_kernel.capability.hooks_runtime import HOOK_TIMEOUT_SECONDS
 from uwork_kernel.capability.plugin_manifest import component_binding_id
-from uwork_kernel.capability.user_hooks import (
-    UserHooksError,
-    load_user_hooks,
-    resolve_timeout,
-    user_hooks_view,
-)
+from uwork_kernel.capability.user_hooks import UserHooksError, load_user_hooks
 
 if TYPE_CHECKING:
     from uwork_kernel.capability.assembly import AssemblyInput
@@ -130,68 +125,33 @@ def _user_overview_row(account_id: str) -> tuple[dict[str, object], list[str]]:
     }
     try:
         cfg = load_user_hooks(account_id)
-        view = user_hooks_view(account_id)
     except UserHooksError as exc:
         row["error_code"] = exc.code
         row["skipped"] = [exc.code]
         return row, [f"user:{exc.code}"]
     skipped = [f"user:{part}" for part in cfg.skipped]
     row["skipped"] = list(cfg.skipped)
-    hooks = view["hooks"]
-    state = view["state"]
+    # 单源派生：与运行时加载共用 load_user_hooks（仅可执行 handler、原始位置键），不双读文件
     events: list[dict[str, object]] = []
-    if isinstance(hooks, dict) and isinstance(state, dict):
-        for event in HOOK_EVENTS:
-            members = hooks.get(event)
-            if not isinstance(members, list):
-                continue
-            handlers: list[dict[str, object]] = []
-            for gi, group in enumerate(members):
-                if not isinstance(group, dict) or not isinstance(group.get("hooks"), list):
-                    continue
-                matcher = group.get("matcher")
-                for hi, raw in enumerate(group["hooks"]):
-                    if not isinstance(raw, dict) or raw.get("type") != "command":
-                        continue
-                    handlers.append(
-                        _user_handler_detail(raw, event, matcher, state, gi, hi)
-                    )
-            if handlers:
-                events.append(
-                    {"event": event, "count": len(handlers), "handlers": handlers}
-                )
+    for event in HOOK_EVENTS:
+        handlers: list[dict[str, object]] = []
+        for group in cfg.events.get(event, ()):
+            for uh in group.handlers:
+                handlers.append({
+                    "command": uh.command,
+                    "args": list(uh.args),
+                    "matcher": group.matcher_raw,
+                    "timeout": uh.timeout,
+                    "async": uh.is_async,
+                    "enabled": uh.enabled,
+                    "shell": uh.shell,
+                    "group": uh.group,
+                    "handler": uh.handler,
+                })
+        if handlers:
+            events.append({"event": event, "count": len(handlers), "handlers": handlers})
     row["events"] = events
     return row, skipped
-
-
-def _user_handler_detail(
-    raw: dict[str, Any],
-    event: str,
-    matcher: Any,
-    state: dict[str, Any],
-    gi: int,
-    hi: int,
-) -> dict[str, object]:
-    args_raw = raw.get("args")
-    args = (
-        args_raw
-        if isinstance(args_raw, list) and all(isinstance(a, str) for a in args_raw)
-        else []
-    )
-    is_async = raw.get("async", False)
-    enabled_raw = state.get(f"{event}:{gi}:{hi}", True)
-    command = raw.get("command", "")
-    return {
-        "command": command if isinstance(command, str) else "",
-        "args": args,
-        "matcher": matcher if isinstance(matcher, str) else None,
-        "timeout": resolve_timeout(event, raw.get("timeout")),
-        "async": is_async if isinstance(is_async, bool) else False,
-        "enabled": enabled_raw if isinstance(enabled_raw, bool) else True,
-        "shell": not args,
-        "group": gi,
-        "handler": hi,
-    }
 
 
 def _plugin_labels(directory: Path, plugin_id: str) -> tuple[str, str]:

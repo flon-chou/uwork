@@ -939,6 +939,72 @@ async def test_answer_dispatches_external_execution_event(tmp_path: Path) -> Non
     assert store.get(REPLY).run_state == RunState.RESUMED  # type: ignore[union-attr]
 
 
+class _LeaseAskUserStub(AskUserStub):
+    """官方状态租约替身：前 lease_reads 次 running，释出后 awaiting_external_result。"""
+
+    def __init__(self, *, lease_reads: int) -> None:
+        super().__init__(
+            status="running", submitted={"call-9": ("AskUser", _ASK_INPUT)}
+        )
+        self._lease_reads = lease_reads
+        self.status_calls = 0
+
+    async def status(self, agent_id: str, session_id: str) -> dict[str, str]:
+        self.status_calls += 1
+        if self.status_calls <= self._lease_reads:
+            return {"session_id": session_id, "status": "running"}
+        return {"session_id": session_id, "status": "awaiting_external_result"}
+
+
+async def test_answer_waits_lease_release_before_conflict(tmp_path: Path) -> None:
+    """卡片先渲染、官方 run 租约仍持有时抢答：有界重读等释放后正常回投。"""
+    db_path = tmp_path / "platform.db"
+    create_platform_schema(db_path)
+    store = _prepare(db_path, awaiting=False)
+    official = _LeaseAskUserStub(lease_reads=2)
+    service = _ask_user_service(official, store=store)
+
+    result = await service.answer(
+        SESSION,
+        _answer_command([_result("call-9", [
+            ("选哪个方案？", ["B"], None),
+            ("何时上线？", ["本周"], None),
+        ])]),
+    )
+
+    assert result.status == "dispatched", result
+    assert official.status_calls == 3  # 初次 + 2 次重读
+    assert len(official.chat_calls) == 1
+
+
+async def test_answer_lease_reread_is_bounded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """租约持续未释放：有界重读耗尽后按原分类返回权限冲突，不无限等待。"""
+    from uwork_kernel.hitl import answer_rules
+
+    monkeypatch.setattr(answer_rules, "LEASE_REREAD_ATTEMPTS", 3)
+    monkeypatch.setattr(answer_rules, "LEASE_REREAD_DELAY_SECONDS", 0)
+    db_path = tmp_path / "platform.db"
+    create_platform_schema(db_path)
+    store = _prepare(db_path, awaiting=False)
+    official = _LeaseAskUserStub(lease_reads=100)
+    service = _ask_user_service(official, store=store)
+
+    result = await service.answer(
+        SESSION,
+        _answer_command([_result("call-9", [
+            ("选哪个方案？", ["A"], None),
+            ("何时上线？", ["本周"], None),
+        ])]),
+    )
+
+    assert result.status == "permission_conflict"
+    assert result.code == CHAT_PERMISSION_CONFLICT
+    assert official.status_calls == 4  # 初次 + 3 次有界重读
+    assert official.chat_calls == []
+
+
 async def test_answer_same_question_different_calls_do_not_cross(tmp_path: Path) -> None:
     """同题干跨 call：只回投提交的 call，不按题干反查或串答到另一调用。"""
     db_path = tmp_path / "platform.db"

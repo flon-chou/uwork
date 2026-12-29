@@ -19,6 +19,7 @@ from uwork_kernel.hitl.answer_rules import (
     _ask_answer_event,
     _ask_failure_event,
     _validate_ask_snapshot,
+    read_ask_snapshot,
 )
 from uwork_kernel.hitl.rules import (  # re-export（既有 import 面稳定）
     CHAT_ADMISSION_UNKNOWN,
@@ -148,9 +149,9 @@ class ChatHitlService:
         self, session_id: str, agent_id: str, reply_id: str,
         results: list[AskUserCallAnswers],
     ) -> HitlResumeResult:
-        official_status = await self._official_status(agent_id, session_id)
-        messages = await self._history_all(agent_id, session_id)
-        reply_message = _assistant_message_of(messages, reply_id)
+        official_status, reply_message = await read_ask_snapshot(
+            reply_id, lambda: self._official_status(agent_id, session_id),
+            lambda: self._history_all(agent_id, session_id))
         submitted = _ask_user_calls_of(reply_message)
         if official_status == "awaiting_external_result":
             failure = _validate_ask_snapshot(reply_id, results, submitted)

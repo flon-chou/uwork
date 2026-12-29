@@ -6,7 +6,9 @@ answer 专属；resume 共用状态/结果模型仍在 ``hitl.rules``。按官�
 
 from __future__ import annotations
 
+import asyncio
 import json
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 from agentscope.event import ExternalExecutionResultEvent
@@ -18,6 +20,8 @@ from uwork_kernel.hitl.rules import (
     _ASK_USER_TOOL,
     CHAT_PERMISSION_CONFLICT,
     HitlResumeResult,
+    _ask_user_calls_of,
+    _assistant_message_of,
     _conflict,
 )
 
@@ -50,6 +54,31 @@ class AnswerCommand(BaseModel):
     reply_id: str = Field(min_length=1)
     results: list[AskUserCallAnswers] = Field(min_length=1)
 
+
+
+LEASE_REREAD_ATTEMPTS = 20
+LEASE_REREAD_DELAY_SECONDS = 0.05
+
+
+async def read_ask_snapshot(
+    reply_id: str,
+    status_of: Callable[[], Awaitable[str]],
+    history_of: Callable[[], Awaitable[list[dict[str, Any]]]],
+) -> tuple[str, dict[str, Any] | None]:
+    """读 AskUser 官方快照；running 且快照已见 parked AskUser 时有界重读等租约释放。
+
+    官方状态以 run 租约优先：租约持有期间恒返 running，持久快照可能已停在
+    submitted AskUser（§8.14 租约重读登记）。立即分类会把抢答判成 permission_conflict。
+    """
+    status = await status_of()
+    reply_message = _assistant_message_of(await history_of(), reply_id)
+    for _ in range(LEASE_REREAD_ATTEMPTS):
+        if status != "running" or not _ask_user_calls_of(reply_message):
+            break
+        await asyncio.sleep(LEASE_REREAD_DELAY_SECONDS)
+        status = await status_of()
+        reply_message = _assistant_message_of(await history_of(), reply_id)
+    return status, reply_message
 
 
 def _validate_ask_snapshot(

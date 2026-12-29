@@ -109,8 +109,52 @@ def authorization(kind: str, contents: dict[str, bytes], entries: tuple[str, ...
     items: list[dict[str, object]] = [
         {"label": "组件绑定", "values": plugin_bindings(contents, entries)},
     ]
+    items.extend(mcp_authorization_items(contents))
     items.extend(setup_guide_items(payload))
     return tuple(items)
+
+
+def mcp_authorization_items(contents: dict[str, bytes]) -> list[dict[str, object]]:
+    """插件内嵌 mcp 连接器授权项：逐 server 复用 connector_items（零凭证值）。"""
+    raw = contents.get("mcp.json")
+    if raw is None:
+        return []
+    try:
+        mcp = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return []
+    servers = mcp.get("mcpServers") if isinstance(mcp, dict) else None
+    if not isinstance(servers, dict):
+        return []
+    items: list[dict[str, object]] = []
+    for name in sorted(servers):
+        cfg = servers[name]
+        if not isinstance(cfg, dict):
+            continue
+        payload: dict[str, object] = {
+            "command": cfg.get("command"),
+            "args": cfg.get("args"),
+            "url": cfg.get("url"),
+            "env_key_refs": _credential_names(cfg, "env", "env_key_refs"),
+            "headers_key_refs": _credential_names(cfg, "headers", "headers_key_refs"),
+        }
+        for entry in connector_items(payload):
+            items.append({
+                "label": f"连接器 {name} · {entry['label']}",
+                "values": entry["values"],
+            })
+    return items
+
+
+def _credential_names(
+    cfg: dict[str, object], raw_field: str, ref_field: str
+) -> dict[str, str]:
+    names: set[str] = set()
+    for field in (raw_field, ref_field):
+        value = cfg.get(field)
+        if isinstance(value, dict):
+            names.update(str(key) for key in value)
+    return {name: "" for name in sorted(names)}
 
 
 def setup_guide_items(payload: dict[str, object]) -> list[dict[str, object]]:
@@ -154,8 +198,11 @@ def connector_items(payload: dict[str, object]) -> list[dict[str, object]]:
     url = payload.get("url")
     if isinstance(url, str) and url.strip():
         items.append({"label": "URL", "values": [url]})
-    env_refs = payload.get("env_key_refs")
-    key_names = [str(key) for key in env_refs] if isinstance(env_refs, dict) else []
+    key_names: list[str] = []
+    for field in ("env_key_refs", "headers_key_refs"):
+        refs = payload.get(field)
+        if isinstance(refs, dict):
+            key_names.extend(str(key) for key in refs)
     key_ref = payload.get("key_ref")
     if isinstance(key_ref, str) and key_ref.strip():
         key_names.append(key_ref)

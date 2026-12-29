@@ -125,7 +125,10 @@ def parse_import_manifest(archive: Path) -> ImportManifest:
     kind = _import_kind(entries)
     if kind == "plugin" and _archive_dialect(archive, entries) != "standard":
         return _parse_dialect_plugin(archive)
-    names = ("capability.json", "mcp.json", "plugin.json", "SKILL.md", "connector.json")
+    names = (
+        "capability.json", "mcp.json", "hooks.json", "plugin.json",
+        "SKILL.md", "connector.json",
+    )
     contents = _read_contents(archive, names)
     display = display_name(archive, kind, contents)
     return ImportManifest(kind, display, entries,

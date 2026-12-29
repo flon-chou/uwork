@@ -29,13 +29,13 @@ const pluginRow = {
   references: [],
 };
 
-function stubBridge() {
+function stubBridge(rows: unknown[] = [pluginRow]) {
   vi.stubGlobal("uwork", {
     auth: { getLastAccount: vi.fn(async () => ({ email: null })) },
     capabilities: {
       market: vi.fn(async () => ({ status: 200, body: { items: [] } })),
       marketCategories: vi.fn(async () => ({ status: 200, body: { categories: [] } })),
-      installed: vi.fn(async () => ({ status: 200, body: { capabilities: [pluginRow] } })),
+      installed: vi.fn(async () => ({ status: 200, body: { capabilities: rows } })),
       install: vi.fn(async () => ({ status: 200, body: {} })),
       uninstall,
       orphans,
@@ -132,6 +132,20 @@ afterEach(() => {
 });
 
 describe("能力生命周期 UI", () => {
+  it("点击空页签不回弹（首次数据到达后不再按空计数强制切回）", async () => {
+    stubBridge([
+      pluginRow,
+      { ...pluginRow, capability_id: "skillaaaa222", kind: "skill", display_name: "演示技能" },
+    ]);
+    renderPage();
+    expect(await screen.findByText("演示插件")).toBeInTheDocument();
+    await userEvent.click(screen.getByText("连接器 0"));
+    expect(await screen.findByText("暂无内容")).toBeInTheDocument();
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(screen.queryByText("演示插件")).toBeNull();
+    expect(screen.getByText("暂无内容")).toBeInTheDocument();
+  });
+
   it("uninstallOutcome 读取 kept/orphaned 去向字段", () => {
     expect(uninstallOutcome({
       kept_components: ["skillaaaa222", 3],

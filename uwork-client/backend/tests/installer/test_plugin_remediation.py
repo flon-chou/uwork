@@ -196,3 +196,42 @@ def test_reconcile_ignores_custom_versions_backup(
             " WHERE scope='account'").fetchall())
     assert rows[skill.capability_id] == "installed"
     assert rows[connector.capability_id] == "installed"
+
+
+def test_account_startup_reconcile_runs(
+    data_root: Path, account_dir: Path, tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """P2c：账号运行时启动即对账（漂移内容标 broken；自定义版本备份不误伤）。"""
+    from uwork_kernel.assembly.app import build_app
+    from uwork_kernel.capability.custom import CustomCapabilityManager
+
+    monkeypatch.setenv("UWORK_DATA_ROOT", str(data_root))
+    installer = CapabilityInstaller(
+        data_root, scope="account", account_dir=account_dir,
+        before_install=lambda: None)
+    manager = CustomCapabilityManager(installer, signing_secret=b"startup-secret")
+    custom = manager.create_custom(
+        {"kind": "skill", "display_name": "启动对账", "description": "演示",
+         "instructions": "# 指令\n正文"}, "custom", confirmed=True, method="form")
+    drift_id = "skillbroken2"
+    drift = tmp_path / "drift-skill.zip"
+    with zipfile.ZipFile(drift, "w") as zf:
+        zf.writestr("capability.json", json.dumps({
+            "capability_id": drift_id, "kind": "skill", "version": "1.0.0",
+            "display_name": "漂移技能"}))
+        zf.writestr("SKILL.md", "---\nname: drift\ndescription: d\n---\nbody\n")
+    installer.install(drift, drift_id, "custom")
+    (account_dir / "capabilities" / "skills" / drift_id / "SKILL.md").write_text(
+        "tampered", encoding="utf-8")
+
+    build_app(
+        data_root, secret=b"startup-secret-0123456789abcdef",
+        server_url="http://127.0.0.1:1", account_id=ACCOUNT)
+
+    with sqlite3.connect(account_dir / "platform.db") as conn:
+        statuses = dict(conn.execute(
+            "SELECT capability_id, status FROM business_capability_install"
+            " WHERE scope='account'").fetchall())
+    assert statuses[custom.capability_id] == "installed"
+    assert statuses[drift_id] == "broken"

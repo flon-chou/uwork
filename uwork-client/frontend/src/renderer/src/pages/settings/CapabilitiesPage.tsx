@@ -5,7 +5,7 @@
 import { EllipsisOutlined, PlusOutlined } from "@ant-design/icons";
 import { useQueryClient } from "@tanstack/react-query";
 import { App, Button, Dropdown, Input, Segmented, Switch } from "antd";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import { useAuthStore } from "../../authStore";
 import { capabilityOriginLabel } from "../../copy/labels";
@@ -152,6 +152,9 @@ export function CapabilitiesPage() {
   };
   const refreshSecrets = () => void loadSecrets();
   const [kind, setKind] = useState<CapabilityKind>("plugin");
+  // 仅首次数据到达时按实际内容择默认页签；用户交互后不再因空计数强制切回
+  const kindTouchedRef = useRef(false);
+  const kindInitializedRef = useRef(false);
   const [search, setSearch] = useState("");
   const [authFor, setAuthFor] = useState<InstalledCapability | null>(null);
   const [orphanOpen, setOrphanOpen] = useState(false);
@@ -176,7 +179,9 @@ export function CapabilitiesPage() {
   }, { plugin: 0, skill: 0, connector: 0 }), [rows]);
 
   useEffect(() => {
-    if (rows.length > 0 && counts[kind] === 0) setKind(rows[0].kind);
+    if (kindInitializedRef.current || kindTouchedRef.current || rows.length === 0) return;
+    kindInitializedRef.current = true;
+    if (counts[kind] === 0) setKind(rows[0].kind);
   }, [counts, kind, rows]);
 
   const filtered = rows.filter((row) => row.kind === kind && (
@@ -270,7 +275,10 @@ export function CapabilitiesPage() {
                 <Segmented
                   aria-label="能力类型"
                   value={kind}
-                  onChange={(next) => setKind(next as CapabilityKind)}
+                  onChange={(next) => {
+                    kindTouchedRef.current = true;
+                    setKind(next as CapabilityKind);
+                  }}
                   options={(["plugin", "skill", "connector"] as const).map((value) => ({
                     value,
                     label: `${KIND_LABEL[value]} ${counts[value]}`,

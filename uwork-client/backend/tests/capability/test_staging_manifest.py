@@ -41,7 +41,8 @@ def test_plugin_bindings_include_com_uwork_commands_and_agents() -> None:
             "name": "p",
         }).encode(),
     }, entries, "P")
-    assert items == ({"label": "组件绑定", "values": bindings},)
+    assert items[0] == {"label": "组件绑定", "values": bindings}
+    assert {"label": "连接器 srv · 命令", "values": ["s"]} in items
 
 
 def test_plugin_bindings_include_cli_and_hooks() -> None:
@@ -52,6 +53,39 @@ def test_plugin_bindings_include_cli_and_hooks() -> None:
     )
     contents = {"hooks.json": b"{}"}
     assert plugin_bindings(contents, entries) == ["cli", "skill:greet", "hooks"]
+
+
+def test_plugin_authorization_discloses_mcp_servers_per_connector_items() -> None:
+    """插件内嵌 mcp 连接器逐 server 复用 connector_items（命令/参数/URL/凭证键名）。"""
+    contents = {
+        "plugin.json": json.dumps({
+            "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+            "name": "p",
+        }).encode(),
+        "hooks.json": b"{}",
+        "mcp.json": json.dumps({
+            "mcpServers": {
+                "local": {
+                    "type": "stdio", "command": "npx", "args": ["-y", "@demo/s"],
+                    "env": {"API_KEY": ""},
+                },
+                "remote": {
+                    "type": "streamable-http", "url": "https://mcp.example/mcp",
+                    "headers": {"Authorization": "Bearer "},
+                },
+            },
+        }).encode(),
+    }
+    entries = ("hooks.json", "mcp.json", "plugin.json", "skills/greet/SKILL.md")
+    items = authorization("plugin", contents, entries, "P")
+    labels = {item["label"]: item["values"] for item in items}
+    assert "hooks" in labels["组件绑定"]
+    assert labels["连接器 local · 命令"] == ["npx"]
+    assert labels["连接器 local · 参数"] == ["-y", "@demo/s"]
+    assert labels["连接器 local · 凭证键"] == ["API_KEY"]
+    assert labels["连接器 remote · URL"] == ["https://mcp.example/mcp"]
+    assert labels["连接器 remote · 凭证键"] == ["Authorization"]
+    assert "Bearer" not in json.dumps(items, ensure_ascii=False)
 
 
 def test_scan_payload_rejects_plaintext_secret() -> None:

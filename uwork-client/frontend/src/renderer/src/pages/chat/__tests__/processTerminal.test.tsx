@@ -45,6 +45,19 @@ describe("终态工具呈现（W7c）", () => {
     expect(document.querySelector(".anticon-loading")).toBeNull();
   });
 
+  it("denied 行内摘要透传拒绝原因并剥离系统提醒标签", () => {
+    render(<ProcessGroup
+      round={roundOf([tool("denied", {
+        title: "写入",
+        summary: "写入 · /tmp/a.txt",
+        result_text: "<system-reminder>被策略拒绝：只读工作区</system-reminder>",
+        result_summary: "工具被拒绝执行",
+      })])}
+      status="已处理" open onToggle={() => {}} settled
+    />);
+    expect(screen.getByText("被策略拒绝：只读工作区")).toBeInTheDocument();
+  });
+
   it("进行中的工具行仍可显示执行状态（等待不是错误）", () => {
     render(<ProcessGroup round={roundOf([tool("running")])} status="处理中" open onToggle={() => {}} active />);
     expect(document.querySelector(".uw-step-icon.is-running")).not.toBeNull();

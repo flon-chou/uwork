@@ -122,6 +122,16 @@ export function askReceiptOf(block: RowBlock): AskReceiptItem[] {
   });
 }
 
+const SYSTEM_REMINDER_TAG_RE = /<\/?system-reminder>/g;
+
+/** denied 行内原因：取 result_text 首个非空行并剥离系统提醒标签（行内摘要透传拒绝原因）。 */
+function deniedReasonOf(block: Record<string, unknown>): string {
+  const raw = typeof block.result_text === "string" ? block.result_text : "";
+  const line = raw.replace(SYSTEM_REMINDER_TAG_RE, "").split(/\r?\n/)
+    .map((item) => item.trim()).find((item) => item !== "") ?? "";
+  return line.length > 120 ? `${line.slice(0, 120)}…` : line;
+}
+
 export function rowOf(step: StepLike, settled: boolean, waiting = false): ProcessRow {
   const block = step.block as unknown as Record<string, unknown>;
   if (step.kind === "thinking") {
@@ -186,7 +196,10 @@ export function rowOf(step: StepLike, settled: boolean, waiting = false): Proces
   // 摘要自带工具名前缀（投影统一的「标题 · 目标值」形）：行内已由标签呈现，去重
   const stripped = rawSummary.startsWith(`${label} · `) ? rawSummary.slice(label.length + 3) : rawSummary;
   // 摘要与标签同名（如 TeamCreate 缺团队名时摘要即标题本身）时不重复展示
-  const summary = stripped === label ? "" : stripped;
+  const deniedReason = state === "denied" ? deniedReasonOf(block) : "";
+  const summary = deniedReason !== ""
+    ? deniedReason
+    : stripped === label ? "" : stripped;
   const resultText = typeof block.result_text === "string" ? block.result_text : "";
   const detail: string[] = [];
   if (typeof block.summary === "string" && block.summary !== "") detail.push(block.summary);

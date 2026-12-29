@@ -52,6 +52,7 @@ from uwork_kernel.connector.launcher import build_indirection
 from uwork_kernel.connector.runtime import ConnectorRuntime, LiveSeedList
 from uwork_kernel.connector.secrets import ConnectorSecretStore
 from uwork_kernel.expert.sub_agent_templates import sub_agent_templates
+from uwork_kernel.installer.recover import reconcile
 from uwork_kernel.knowledge.base import KbRuntime, build_kb_runtime
 from uwork_kernel.knowledge.hit_sources import build_hits_sink
 from uwork_kernel.knowledge.jobs import build_kb_jobs_provider
@@ -251,6 +252,8 @@ def build_app(
     if account_id is not None:
         account_dir = runtime_paths.account_dir(account_id)
         init_databases(account_dir)
+        # §3.7 启动对账：与安装前对账同一单源（两库清点＋恢复＋孤儿隔离）
+        reconcile(data_root, account_dir)
         assembly_input = AssemblyInput(data_root, account_dir)
         # 首次发现已安装能力幂等初始化（仅无行时插 enabled=1；不覆盖既有显式停用）
         assembly_input.initialize_installed()

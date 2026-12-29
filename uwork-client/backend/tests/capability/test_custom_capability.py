@@ -259,6 +259,39 @@ def test_parse_import_manifest_connector_authorization(env) -> None:
     assert labels["URL"] == ["https://parse.internal/mcp"]
 
 
+def test_parse_import_manifest_plugin_discloses_hooks_and_mcp_items(env) -> None:
+    """P2b：导入预览读取 hooks.json 并逐 server 披露内嵌 mcp 连接器要素。"""
+    root, _, _ = env
+    archive = _import_archive(root, "plugin-full.zip", {
+        "plugin.json": json.dumps({
+            "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+            "name": "full-plugin",
+        }).encode(),
+        "hooks.json": json.dumps({
+            "$schema": "https://agent-plugins.org/schemas/1.1.0/hooks.schema.json",
+            "hooks": {},
+        }).encode(),
+        "mcp.json": json.dumps({
+            "$schema": "https://agent-plugins.org/schemas/1.1.0/mcp.schema.json",
+            "mcpServers": {
+                "local": {
+                    "type": "stdio", "command": "npx", "args": ["-y", "@demo/s"],
+                    "env": {"API_KEY": ""},
+                },
+                "remote": {"type": "sse", "url": "https://mcp.example/mcp"},
+            },
+        }).encode(),
+    })
+    manifest = parse_import_manifest(archive)
+    assert manifest.kind == "plugin" and manifest.dialect == "standard"
+    labels = {item["label"]: item["values"] for item in manifest.authorization}
+    assert "hooks" in labels["组件绑定"]
+    assert labels["连接器 local · 命令"] == ["npx"]
+    assert labels["连接器 local · 参数"] == ["-y", "@demo/s"]
+    assert labels["连接器 local · 凭证键"] == ["API_KEY"]
+    assert labels["连接器 remote · URL"] == ["https://mcp.example/mcp"]
+
+
 def test_import_kind_mismatch_rejected(env) -> None:
     archive = _import_archive(env[0], "kind-mismatch.zip",
                               {"SKILL.md": b"---\nname: x\n---\nb"})

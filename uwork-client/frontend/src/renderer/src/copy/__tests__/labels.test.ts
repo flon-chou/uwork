@@ -9,6 +9,7 @@ describe("文案映射", () => {
     expect(orgRoleLabel("owner")).toBe("所有者");
     expect(orgStatusLabel("archived")).toBe("已归档");
     expect(capabilityOriginLabel("custom")).toBe("自定义");
+    expect(capabilityOriginLabel("builtin")).toBe("内置");
     expect(expertStatusLabel("authorized")).toBe("已授权");
     expect(ledgerTypeLabel("future_type")).toBe("其他");
   });

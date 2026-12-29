@@ -39,6 +39,7 @@ interface InstalledCapability {
   origin: string;
   status: string;
   directory: string;
+  name?: string;
   display_name?: string;
   summary?: string;
   installed_at?: string;
@@ -104,6 +105,13 @@ const KIND_LABEL: Record<CapabilityKind, string> = {
   skill: "技能",
   connector: "连接器",
 };
+
+/** 内置技能行引导文案（G3）：只给简短引导，不设独立创建器入口/按钮。 */
+export function builtinSkillGuide(row: Pick<InstalledCapability, "capability_id" | "name" | "display_name">): string {
+  const declared = row.name ?? row.display_name ?? "";
+  if (declared === "plugin-creator") return "在对话中描述想创建的插件即可启动创建器";
+  return "在对话中直接描述需求即可使用";
+}
 
 export function CapabilitiesPage() {
   const navigate = useNavigate();
@@ -292,6 +300,10 @@ export function CapabilitiesPage() {
                   const latest = meta?.versions[0]?.version;
                   const canUpdate = isUpdateAvailable(row.version, latest);
                   const title = merged.displayName !== "" ? merged.displayName : row.capability_id;
+                  const builtin = row.origin === "builtin";
+                  const description = builtin
+                    ? `${merged.summary !== "" ? `${merged.summary} · ` : ""}内置 · ${builtinSkillGuide(row)}`
+                    : `${summaryLine}${capabilityOriginLabel(row.origin)} · v${row.version}${auth ? ` · ${auth}` : ""}`;
                   return (
                     <CapabilityRow
                       key={row.capability_id}
@@ -311,8 +323,8 @@ export function CapabilitiesPage() {
                           )}
                         </>
                       )}
-                      description={`${summaryLine}${capabilityOriginLabel(row.origin)} · v${row.version}${auth ? ` · ${auth}` : ""}`}
-                      actions={(
+                      description={description}
+                      actions={builtin ? undefined : (
                         <>
                           <Switch
                             size="small"

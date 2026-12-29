@@ -277,6 +277,8 @@ def test_bundled_plugin_creator_asset_loadable() -> None:
     front = yaml.safe_load(text[3:text.find("\n---", 3)])
     assert front["name"] == "plugin-creator"
     assert isinstance(front["description"], str) and front["description"].strip()
+    for keyword in ("创建", "新建", "定制", "修改", "插件", "技能", "连接器"):
+        assert keyword in front["description"]
     for step in ("第 1 步", "第 2 步", "第 3 步", "第 4 步", "第 5 步", "第 6 步"):
         assert step in text
     for reference in ("references/standard-container.md", "references/examples.md"):

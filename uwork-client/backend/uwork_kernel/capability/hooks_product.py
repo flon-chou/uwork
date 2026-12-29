@@ -10,7 +10,11 @@ from pathlib import Path
 from typing import Any
 
 from uwork_kernel.capability.hooks_dispatch import run_event
-from uwork_kernel.capability.hooks_registry import HookRegistry, load_hook_registry
+from uwork_kernel.capability.hooks_registry import (
+    HookRegistry,
+    account_id_of,
+    load_hook_registry,
+)
 from uwork_kernel.capability.hooks_runtime import (
     HOOK_TIMEOUT_SECONDS,
     HookAggregate,
@@ -52,7 +56,8 @@ class ProductHooks:
                        runner=runner, timeout=timeout)
         if references is None:
             return cls(
-                lambda _session_id: HookRegistry.load(assembly),
+                lambda _session_id: HookRegistry.load(
+                    assembly, account_id=account_id_of(assembly)),
                 db_path=db_path,
                 runner=runner,
                 timeout=timeout,

@@ -1,7 +1,7 @@
-"""G2 hooks 只读读面端点与绑定启停复用判据（§3.18/§3.20.8）。
+"""hooks 统一清单与插件正文投影判据（§3.18/§3.20.8）。
 
 投影单源＝hooks_registry（与运行时 HookRegistry.load 共用解析与启停判定）；
-读面零 handler 命令/参数/正文；绑定启停复用既有 enable/disable 与状态表身份键。
+统一清单按来源标注＋事件→handler 明细（本地设置 UI 可展示命令）；绑定启停复用既有 enable/disable。
 """
 
 from __future__ import annotations
@@ -21,15 +21,18 @@ from uwork_kernel.capability.hooks_manifest import (
     HOOKS_COMPONENT_PATH,
     HOOKS_SCHEMA_1_1_0,
 )
-from uwork_kernel.capability.hooks_registry import HookRegistry, hooks_overview
+from uwork_kernel.capability.hooks_overview import hooks_overview, plugin_hooks_body
+from uwork_kernel.capability.hooks_registry import HookRegistry
 from uwork_kernel.capability.plugin_manifest import (
     PLUGIN_SCHEMA_1_1_0,
     component_binding_id,
 )
+from uwork_kernel.capability.user_hooks import save_user_hooks
 from uwork_kernel.platform.db import init_databases
 
 PLUGIN_A = "aaaaaaaaaaaa"
 PLUGIN_B = "bbbbbbbbbbbb"
+ACCOUNT = "qz4m2xk7ab3c"
 
 
 def _assembly(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AssemblyInput:
@@ -89,10 +92,10 @@ def _hooks_payload() -> dict[str, object]:
     }
 
 
-def test_hooks_overview_projection_and_endpoint(
+def test_plugin_overview_projection_and_endpoint(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """按插件×事件计数＋启停态＋skipped；与运行时加载同源；端点零命令/参数。"""
+    """插件行带来源标注＋事件→handler 明细（command/args）＋启停态＋skipped；端点同源。"""
     assembly = _assembly(tmp_path, monkeypatch)
     _plugin(assembly, PLUGIN_A, name="demo-plugin", display_name="演示插件",
             hooks=_hooks_payload())
@@ -102,15 +105,19 @@ def test_hooks_overview_projection_and_endpoint(
     rows = overview["hooks"]
     assert [row["plugin_id"] for row in rows] == [PLUGIN_A]
     row = rows[0]
+    assert row["source"] == "plugin"
     assert row["plugin_name"] == "demo-plugin"
     assert row["display_name"] == "演示插件"
     assert row["plugin_enabled"] is True
     assert row["binding_enabled"] is True
     assert row["binding_id"] == f"plugin:{PLUGIN_A}:hooks.json"
-    assert row["events"] == [
-        {"event": "SessionStart", "count": 1},
-        {"event": "PreToolUse", "count": 2},
-    ]
+    events = {e["event"]: e for e in row["events"]}
+    assert events["SessionStart"]["count"] == 1
+    assert events["PreToolUse"]["count"] == 2
+    pre_handlers = events["PreToolUse"]["handlers"]
+    assert pre_handlers[0]["command"] == "./hooks/check"
+    assert pre_handlers[0]["args"] == ["--a", "${PLUGIN_DATA}"]
+    assert pre_handlers[0]["enabled"] is True
     assert set(row["skipped"]) == {"event:UnknownEvent", "handler:PreToolUse:2"}
     assert set(overview["skipped"]) == {
         f"{PLUGIN_A}:event:UnknownEvent",
@@ -127,14 +134,54 @@ def test_hooks_overview_projection_and_endpoint(
     response = TestClient(app).get("/v1/capabilities/hooks")
     assert response.status_code == 200, response.text
     assert response.json() == overview
-    assert "./hooks/check" not in json.dumps(response.json())
-    assert "--a" not in json.dumps(response.json())
 
 
-def test_hooks_overview_reflects_enable_states(
+def test_user_row_in_overview(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """用户级行来源标注＋handler 明细（matcher/timeout/async/enabled）＋位置键。"""
+    assembly = _assembly(tmp_path, monkeypatch)
+    save_user_hooks(ACCOUNT, {"hooks": {"PostToolUse": [{"matcher": "Write", "hooks": [
+        {"type": "command", "command": "echo hi"},
+        {"type": "command", "command": "node", "args": ["a.js"],
+         "timeout": 5, "async": True},
+    ]}]}, "state": {"PostToolUse:0:0": False}})
+    overview = hooks_overview(assembly, ACCOUNT)
+    rows = overview["hooks"]
+    assert rows[0]["source"] == "user"
+    assert rows[0]["display_name"] == "用户级"
+    handlers = rows[0]["events"][0]["handlers"]
+    assert handlers[0]["command"] == "echo hi"
+    assert handlers[0]["matcher"] == "Write"
+    assert handlers[0]["timeout"] == 600.0
+    assert handlers[0]["enabled"] is False
+    assert handlers[0]["group"] == 0 and handlers[0]["handler"] == 0
+    assert handlers[1]["timeout"] == 5.0 and handlers[1]["async"] is True
+    assert handlers[1]["enabled"] is True
+
+
+def test_user_outer_invalid_only_disables_user_source(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """插件停用与绑定停用分别投影；运行时加载按两者共同过滤。"""
+    """用户文件外层非法：用户行带 error_code，插件源不受影响。"""
+    assembly = _assembly(tmp_path, monkeypatch)
+    _plugin(assembly, PLUGIN_A, name="demo-plugin", display_name="演示插件",
+            hooks={"SessionStart": [{"command": "./hooks/check"}]})
+    from uwork_kernel.platform import runtime_paths
+    path = runtime_paths.account_user_hooks_file(ACCOUNT)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("{bad", encoding="utf-8")
+    overview = hooks_overview(assembly, ACCOUNT)
+    rows = overview["hooks"]
+    assert rows[0]["source"] == "user"
+    assert rows[0]["error_code"] == "USER_HOOKS_CONFIG_INVALID"
+    assert rows[0]["events"] == []
+    assert rows[1]["source"] == "plugin"
+    assert rows[1]["events"][0]["count"] == 1
+    assert "user:USER_HOOKS_CONFIG_INVALID" in overview["skipped"]
+
+
+def test_overview_reflects_enable_states(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     assembly = _assembly(tmp_path, monkeypatch)
     _plugin(assembly, PLUGIN_A, name="demo-plugin", display_name="演示插件",
             hooks=_hooks_payload())
@@ -152,20 +199,34 @@ def test_hooks_overview_reflects_enable_states(
     assert HookRegistry.load(assembly).events == {}
 
 
-def test_hooks_overview_invalid_config_reported(
+def test_overview_invalid_config_reported(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """hooks.json 外层非法：该插件事件为空并带 error_code，整体 skipped 披露。"""
     assembly = _assembly(tmp_path, monkeypatch)
     _plugin(assembly, PLUGIN_A, name="demo-plugin", display_name="演示插件",
             raw_hooks="not-json")
-
     overview = hooks_overview(assembly)
     row = overview["hooks"][0]
     assert row["plugin_id"] == PLUGIN_A
     assert row["error_code"] == "HOOKS_CONFIG_INVALID"
     assert row["events"] == []
     assert overview["skipped"] == [f"{PLUGIN_A}:HOOKS_CONFIG_INVALID"]
+
+
+def test_plugin_hooks_body_readonly(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """插件正文投影：事件→handler command/args/extensions＋skipped；无 hooks 空态。"""
+    assembly = _assembly(tmp_path, monkeypatch)
+    _plugin(assembly, PLUGIN_A, name="demo-plugin", display_name="演示插件",
+            hooks={"PreToolUse": [{"command": "./hooks/check", "args": ["--a"]}]})
+    body = plugin_hooks_body(assembly, PLUGIN_A)
+    assert body["plugin_id"] == PLUGIN_A
+    assert body["events"][0]["event"] == "PreToolUse"
+    handler = body["events"][0]["handlers"][0]
+    assert handler["command"] == "./hooks/check"
+    assert handler["args"] == ["--a"]
+    assert "extensions" in handler
+    assert plugin_hooks_body(assembly, PLUGIN_B) == {
+        "plugin_id": PLUGIN_B, "events": [], "skipped": []}
 
 
 async def test_binding_enable_disable_via_existing_endpoint(

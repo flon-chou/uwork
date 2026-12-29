@@ -5,7 +5,7 @@ from __future__ import annotations
 from fastapi import APIRouter
 
 from uwork_kernel.capability.assembly import AssemblyInput
-from uwork_kernel.capability.hooks_registry import hooks_overview
+from uwork_kernel.capability.hooks_overview import hooks_overview
 
 
 def build_hooks_router(assembly: AssemblyInput | None) -> APIRouter:

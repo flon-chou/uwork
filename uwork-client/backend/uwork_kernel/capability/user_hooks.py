@@ -76,6 +76,13 @@ def _hooks_root(account_id: str) -> Path:
     return runtime_paths.account_user_hooks_file(account_id).parent
 
 
+def resolve_timeout(event: str, raw: object) -> float:
+    """timeout 解析：合法正整数≤600 取值，否则随事件默认（UserPromptSubmit 30 其余 600）。"""
+    if isinstance(raw, int) and not isinstance(raw, bool) and 1 <= raw <= _MAX_TIMEOUT:
+        return float(raw)
+    return _USER_PROMPT_TIMEOUT if event == "UserPromptSubmit" else _DEFAULT_TIMEOUT
+
+
 def _read_raw(account_id: str) -> dict[str, Any] | None:
     path = runtime_paths.account_user_hooks_file(account_id)
     try:

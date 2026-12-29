@@ -1,17 +1,21 @@
-"""启用插件 hooks 绑定发现（§3.20.8；插件启停＋绑定启停键＋失败隔离）与只读读面投影。"""
+"""hooks 绑定发现与双源合并（§3.20.8）：插件源（启停＋plugin_gate）＋用户源（账号级全空间）。
+
+运行时加载与读面共用 inspect_hook_plugins 解析与启停判定；用户源不受 plugin_gate，
+账号级全空间生效。统一清单与插件正文投影见 hooks_overview。
+"""
 
 from __future__ import annotations
 
-import json
 import logging
 import os
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from uwork_kernel.capability.hooks_manifest import (
-    HOOK_EVENTS,
     HOOKS_COMPONENT_PATH,
+    Handler,
     HooksConfig,
     HooksManifestError,
     parse_hooks,
@@ -19,6 +23,7 @@ from uwork_kernel.capability.hooks_manifest import (
 from uwork_kernel.capability.hooks_runtime import HookBinding
 from uwork_kernel.capability.plugin_manifest import component_binding_id
 from uwork_kernel.capability.references import ReferenceDirectory, plugin_gate
+from uwork_kernel.capability.user_hooks import UserHooksError, load_user_hooks
 from uwork_kernel.platform import runtime_paths
 
 if TYPE_CHECKING:
@@ -47,11 +52,14 @@ class HookRegistry:
         assembly: AssemblyInput | None,
         *,
         allowed_plugins: set[str] | None = None,
+        account_id: str | None = None,
     ) -> HookRegistry:
         if assembly is None:
             return cls()
         events: dict[str, list[HookBinding]] = {}
         skipped: list[str] = []
+        if account_id is not None:
+            _merge_user_hooks(account_id, events, skipped)
         for item in inspect_hook_plugins(
             assembly, allowed_plugins=allowed_plugins, active_only=True
         ):
@@ -77,6 +85,50 @@ class HookRegistry:
             {event: tuple(items) for event, items in events.items()},
             tuple(skipped),
         )
+
+
+def _merge_user_hooks(
+    account_id: str,
+    events: dict[str, list[HookBinding]],
+    skipped: list[str],
+) -> None:
+    """用户源合并：账号级全空间，外层非法仅禁用户源（不影响插件源）。"""
+    try:
+        cfg = load_user_hooks(account_id)
+    except UserHooksError as exc:
+        skipped.append(f"user:{exc.code}")
+        logger.warning("user_hooks_disabled code=%s", exc.code)
+        return
+    skipped.extend(f"user:{part}" for part in cfg.skipped)
+    root = runtime_paths.account_user_hooks_file(account_id).parent
+    data = runtime_paths.account_hook_data_dir(account_id)
+    for event, groups in cfg.events.items():
+        for group in groups:
+            for uh in group.handlers:
+                if not uh.enabled:
+                    continue
+                events.setdefault(event, []).append(
+                    HookBinding(
+                        plugin_id="user",
+                        plugin_root=root,
+                        plugin_data=data,
+                        handler=Handler(command=uh.command, args=uh.args),
+                        source="user",
+                        matcher=group.matcher,
+                        timeout=uh.timeout,
+                        is_async=uh.is_async,
+                        shell_command=uh.command if uh.shell else None,
+                        var_names=("HOOK_ROOT", "HOOK_DATA"),
+                    )
+                )
+
+
+def account_id_of(assembly: AssemblyInput | None) -> str | None:
+    """账号键安全派生：account_dir 名须为合法账号键，否则无用户源（测试临时目录）。"""
+    if assembly is None:
+        return None
+    name = assembly.account_dir.name
+    return name if re.fullmatch(runtime_paths.ACCOUNT_KEY_PATTERN, name) else None
 
 
 @dataclass(frozen=True)
@@ -126,81 +178,20 @@ def inspect_hook_plugins(
     return inspected
 
 
-def _plugin_labels(directory: Path, plugin_id: str) -> tuple[str, str]:
-    """插件声明名与展示名（capability.json 展示名优先；读失败回退目录名）。"""
-    plugin_name = plugin_id
-    display_name = plugin_id
-    try:
-        plugin_raw: object = json.loads(
-            (directory / "plugin.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        plugin_raw = {}
-    if isinstance(plugin_raw, dict):
-        raw_name = plugin_raw.get("name")
-        if isinstance(raw_name, str) and raw_name.strip():
-            plugin_name = raw_name.strip()
-        raw_display = plugin_raw.get("displayName")
-        if isinstance(raw_display, str) and raw_display.strip():
-            display_name = raw_display.strip()
-    try:
-        capability_raw: object = json.loads(
-            (directory / "capability.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        capability_raw = {}
-    if isinstance(capability_raw, dict):
-        raw_display = capability_raw.get("display_name")
-        if isinstance(raw_display, str) and raw_display.strip():
-            display_name = raw_display.strip()
-    return plugin_name, display_name
-
-
-def hooks_overview(assembly: AssemblyInput | None) -> dict[str, object]:
-    """GET /v1/capabilities/hooks 只读投影（单源 inspect；零命令/参数/正文）。"""
-    if assembly is None:
-        return {"hooks": [], "skipped": []}
-    rows: list[dict[str, object]] = []
-    skipped: list[str] = []
-    for item in inspect_hook_plugins(assembly):
-        plugin_name, display_name = _plugin_labels(item.directory, item.plugin_id)
-        events: list[dict[str, object]] = []
-        item_skipped: list[str] = []
-        if item.config is not None:
-            events = [
-                {"event": event, "count": len(item.config.events[event])}
-                for event in HOOK_EVENTS if event in item.config.events
-            ]
-            item_skipped = list(item.config.skipped)
-            skipped.extend(f"{item.plugin_id}:{part}" for part in item_skipped)
-        elif item.error_code is not None:
-            skipped.append(f"{item.plugin_id}:{item.error_code}")
-        row: dict[str, object] = {
-            "plugin_id": item.plugin_id,
-            "plugin_name": plugin_name,
-            "display_name": display_name,
-            "plugin_enabled": item.plugin_enabled,
-            "binding_enabled": item.binding_enabled,
-            "binding_id": component_binding_id(item.plugin_id, HOOKS_COMPONENT_PATH),
-            "events": events,
-            "skipped": item_skipped,
-        }
-        if item.error_code is not None:
-            row["error_code"] = item.error_code
-        rows.append(row)
-    return {"hooks": rows, "skipped": skipped}
-
-
 async def load_hook_registry(
     assembly: AssemblyInput | None,
     references: ReferenceDirectory | None,
     *,
     space_id: str | None = None,
+    account_id: str | None = None,
 ) -> HookRegistry:
-    """按当前空间上下文的插件可用集加载 hooks（单源解析派生）。
+    """按当前空间上下文的插件可用集＋账号级用户源加载 hooks（单源解析派生）。
 
-    references 缺省时保持既有全量加载语义（测试直接装配用）。
+    references 缺省时保持既有全量加载语义（测试直接装配用）；account_id 缺省安全派生。
     """
     allowed = await plugin_gate(references, space_id=space_id)
-    return HookRegistry.load(assembly, allowed_plugins=allowed)
+    resolved = account_id if account_id is not None else account_id_of(assembly)
+    return HookRegistry.load(assembly, allowed_plugins=allowed, account_id=resolved)
 
 
 def plugin_data_dir(assembly: AssemblyInput, plugin_id: str) -> Path:

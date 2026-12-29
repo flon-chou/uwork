@@ -21,6 +21,10 @@ from uwork_kernel.capability.hooks_middleware import (
     MAX_STOP_CONTINUATIONS,
     HooksMiddleware,
 )
+from uwork_kernel.capability.hooks_middleware_support import (
+    discretionary_ask,
+    merge_permission_decision,
+)
 from uwork_kernel.capability.hooks_registry import HookRegistry
 from uwork_kernel.capability.hooks_runtime import HookAggregate, HookBinding
 from uwork_kernel.capability.plugin_manifest import PLUGIN_SCHEMA_1_1_0
@@ -575,6 +579,16 @@ async def test_posttooluse_failure_skipped_for_non_error(
     assert agent.state.blocks == []
     assert not (tmp_path / "data-PostToolUse" / "events.log").exists()
     assert not (tmp_path / "data-PostToolUseFailure" / "events.log").exists()
+
+
+def test_merge_permission_decision_helpers() -> None:
+    base = PermissionDecision(PermissionBehavior.ASK, "ask", decision_reason="Mode: default")
+    assert discretionary_ask(base)
+    allowed = merge_permission_decision(base, HookAggregate(decision="allow"))
+    assert allowed.behavior == PermissionBehavior.ALLOW
+    denied = merge_permission_decision(
+        allowed, HookAggregate(decision="deny", reasons=("x",)))
+    assert denied.behavior == PermissionBehavior.DENY
 
 
 async def test_permission_request_allows_discretionary_ask(tmp_path: Path) -> None:

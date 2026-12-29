@@ -1,0 +1,9 @@
+from datetime import datetime, tzinfo
+
+class DateTrigger:
+    def __init__(
+        self, run_date: datetime | None = ..., timezone: tzinfo | None = ...
+    ) -> None: ...
+    def get_next_fire_time(
+        self, previous_fire_time: datetime | None, now: datetime
+    ) -> datetime | None: ...

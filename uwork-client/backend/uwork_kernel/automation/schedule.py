@@ -116,7 +116,7 @@ def _normalize_calendar(raw: Mapping[Any, Any]) -> dict[str, Any]:
     return {"type": "calendar", "cron": fields, "timezone": str(zone)}
 
 
-def _cron_trigger(cron: str, zone: ZoneInfo) -> Any:
+def _cron_trigger(cron: str, zone: ZoneInfo) -> CronTrigger:
     fields = cron.split()
     if len(fields) != _CRON_FIELD_COUNT:
         raise _invalid("日历运行的时间设置须为 5 段")
@@ -145,7 +145,9 @@ def _map_weekday_token(token: str) -> str:
     return "-".join(mapped) + (f"/{step}" if slash else "")
 
 
-def build_trigger(schedule: Mapping[str, Any], effective_at: datetime) -> Any:
+def build_trigger(
+    schedule: Mapping[str, Any], effective_at: datetime
+) -> CronTrigger | DateTrigger | IntervalTrigger:
     """按规范化计划构造 APScheduler 触发器（间隔以 schedule_effective_at 为锚点）。"""
     kind = schedule.get("type")
     if kind == "once":
@@ -164,23 +166,25 @@ def build_trigger(schedule: Mapping[str, Any], effective_at: datetime) -> Any:
 
 
 def _first_after(
-    schedule: Mapping[str, Any], trigger: Any, since: datetime
+    schedule: Mapping[str, Any],
+    trigger: CronTrigger | DateTrigger | IntervalTrigger,
+    since: datetime,
 ) -> datetime | None:
     """since 之后的首个触发点（UTC）；单次计划过点后不再有触发点。"""
     kind = schedule.get("type")
     if kind == "once":
-        moment = parse_moment(str(schedule["at"]))
-        return moment if moment > since else None
+        at = parse_moment(str(schedule["at"]))
+        return at if at > since else None
     if kind == "interval":
-        moment = trigger.get_next_fire_time(None, since)
-        if moment is None:
+        upcoming = trigger.get_next_fire_time(None, since)
+        if upcoming is None:
             return None
-        if moment <= since:
+        if upcoming <= since:
             # 触发器只保证「不早于 now」：since 恰为触发点时须再进一格
-            moment = moment + timedelta(seconds=int(schedule["every_seconds"]))
-        return _as_utc(moment)
-    moment = trigger.get_next_fire_time(since, since)
-    return None if moment is None else _as_utc(moment)
+            upcoming = upcoming + timedelta(seconds=int(schedule["every_seconds"]))
+        return _as_utc(upcoming)
+    following = trigger.get_next_fire_time(since, since)
+    return None if following is None else _as_utc(following)
 
 
 def next_due_moment(

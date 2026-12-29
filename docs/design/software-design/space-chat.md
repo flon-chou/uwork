@@ -346,6 +346,7 @@ for f in 空间已绑定且经本轮策略允许的文件夹:
 - **输入**：官方 `AskUserParams` 是唯一问题格式；`multi_select=false` 单选、true 多选，保留 question/header/context/options{label,description}，preview 仍不纳入本期。题内 option label 唯一、调用内 question 唯一；不同调用允许相同题干，因此禁止跨调用按题干建立全局映射。
 - **推荐**：LLM 每问给出一个推荐项，沿用官方描述中置首并在标签末尾追加 `(Recommended)` 的约定；中文「（推荐）」同为显示标记。只有标签明确标注才展示推荐，不把首项默认标成推荐。保留原始 label 作为答案身份，显示层派生装饰、不新增协议字段或存储。缺失/重复推荐视为未满足生成判据，不伪造、不额外模型重试；强制每题推荐的产品指令只在 §4.12 的工具纪律单源表达。
 - **回投边界**：产品 `/answer` 请求采用 `{agent_id,reply_id,results:[{tool_call_id,answers:[{question,selected[],other?}]}]}`（替代扁平 answers，无双读兼容）。renderer 一次提交当前卡的作答集合、无偏好仍为该卡整包空答；保留调用 ID 至内核。内核以官方当前待答调用校验归属/ID/原始标签/单多选基数，每个提交调用的答案包完整；官方自身只拒额外调用 ID，并非强制提交全部待答调用，不扩大成全会话题干并集校验。元数据直接构造公开 `AskUserMetadata`，官方事件的 `execution_results` 携带同 id/name/state=success/metadata，禁止调用自制执行器。
+- **租约重读（2026-12-29 登记）**：官方 `status()` 以 run 租约优先——租约持有期间恒返 `running`（持久快照可能在回复后处理/持久化完成前已停在 `submitted` AskUser）。`/answer` 首次读到 `running` 且历史快照尾部已见 parked（`submitted`）AskUser 调用时，有界重读 status/history 等待租约释放，待其进入 `awaiting_external_result` 后再校验并回投，不立即判 `permission_conflict`；重读上界耗尽仍按原分类规则返回。匹配逻辑与回投协议不变。
 - **唯一权威**：问题及已答结果归官方消息；计费容量归云端；提交在途与答案草稿仅归现有会话 store 中的该 `(session_id,reply_id,tool_call_id)`，不建第二 store/问答任务表。live `TOOL_RESULT_END` 和 `EXTERNAL_EXECUTION_RESULT` 安全投影、快照匹配结果共用同一收口规则；HTTP 受理不等于已回答。历史回执保留问题、用户答案与真实结果，错误/拒绝/中断不能一律标成已回答。
 
 | `/answer` 结果或事实 | 是否送达官方 | 卡片投影与动作 |

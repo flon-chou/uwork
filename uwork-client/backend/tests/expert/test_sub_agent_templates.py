@@ -164,13 +164,34 @@ def test_plugin_agent_state_gate_duplicate_and_invalid(tmp_path: Path) -> None:
 def test_build_app_exposes_plugin_agent_template(
     tmp_path: Path, monkeypatch
 ) -> None:
+    import zipfile
+
     from uwork_kernel.assembly.app import build_app
+    from uwork_kernel.installer.core import CapabilityInstaller
+    from uwork_kernel.installer.plugin_installer import PluginInstaller
+    from uwork_kernel.platform.db import init_databases
 
     data_root = tmp_path / "data"
     data_root.mkdir()
     monkeypatch.setenv("UWORK_DATA_ROOT", str(data_root))
-    _agent_plugin(data_root, {"reviewer": "---\ndescription: review code\n---\nreview body"},
-                  name="demo-plugin")
+    account_dir = data_root / "accounts" / ACCOUNT
+    init_databases(account_dir)
+    # §3.7 启动对账会隔离无安装记录目录：夹具经真实安装器落盘登记
+    source = _agent_plugin(tmp_path / "staging", {
+        "reviewer": "---\ndescription: review code\n---\nreview body"},
+        name="demo-plugin")
+    archive = tmp_path / "demo-plugin.zip"
+    with zipfile.ZipFile(archive, "w") as zf:
+        zf.writestr("capability.json", json.dumps({
+            "capability_id": PID, "kind": "plugin", "version": "1.0.0",
+            "display_name": "demo-plugin",
+        }))
+        for path in sorted(source.rglob("*")):
+            if path.is_file():
+                zf.write(path, path.relative_to(source).as_posix())
+    PluginInstaller(CapabilityInstaller(
+        data_root, account_dir=account_dir)).install_plugin(
+        archive, PID, "organization")
     app = build_app(
         data_root, secret=b"x" * 32, server_url="http://127.0.0.1:1", account_id=ACCOUNT)
     registered = app.state.custom_subagent_templates

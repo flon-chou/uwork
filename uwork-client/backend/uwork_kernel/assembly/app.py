@@ -40,6 +40,8 @@ from uwork_kernel.assembly.workspace_instance import (
     build_workspace_manager,
 )
 from uwork_kernel.attachment.policy import build_attachment_assembly
+from uwork_kernel.automation.api import build_automation_router
+from uwork_kernel.automation.service import AutomationService
 from uwork_kernel.automation.surface import ScheduleSurfaceBlocker
 from uwork_kernel.capability.assembly import AssemblyInput, RuntimeAssembly
 from uwork_kernel.capability.cli_runtime import CliRuntime
@@ -471,6 +473,11 @@ def build_app(
         assert kb_runtime is not None
         app.include_router(build_kb_router(kb_runtime.service))
         app.include_router(build_kb_bindings_router(kb_runtime.service))
+        assert spaces_manager is not None
+        app.include_router(
+            build_automation_router(
+                AutomationService(account_dir, spaces_manager.space_owner))
+        )
         app.include_router(build_model_defaults_router(server_url, auth_state=auth_state))
         assert assembly_input is not None
         register_capability_routers(

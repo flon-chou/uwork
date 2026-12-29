@@ -44,6 +44,11 @@ files = ["uwork_kernel"]
 module = ["frontmatter", "yaml"]
 ignore_missing_imports = true
 
+# APScheduler 随 agentscope 装入但不带类型标记：仅用于计算应触发点（§10.6）
+[[tool.mypy.overrides]]
+module = ["apscheduler.*"]
+ignore_missing_imports = true
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 asyncio_mode = "auto"

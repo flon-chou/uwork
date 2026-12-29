@@ -392,3 +392,124 @@ def test_detail_recorded_directory_mismatch_is_unavailable(tmp_path: Path) -> No
     status, body = _detail_of(data_root, SKILL_ID)
     assert status == 409
     assert body["detail"]["code"] == "CAPABILITY_REFERENCE_UNAVAILABLE"
+
+
+def _account_env(tmp_path: Path) -> tuple[Path, Path]:
+    from uwork_kernel.platform.db import init_databases
+
+    data_root = tmp_path / "data-root"
+    data_root.mkdir()
+    account_dir = data_root / "accounts" / "qz4m2xk7ab3c"
+    init_databases(account_dir)
+    return data_root, account_dir
+
+
+def _client_both(data_root: Path, account_dir: Path) -> TestClient:
+    app = FastAPI()
+    app.include_router(build_installer_router(data_root, account_dir=account_dir))
+    return TestClient(app)
+
+
+def _install_account_skill(
+    account_dir: Path, tmp_path: Path, cid: str,
+    version: str = "1.0.0", name: str = "账号技能",
+) -> None:
+    installer = CapabilityInstaller(data_root_dir(account_dir), scope="account",
+                                    account_dir=account_dir)
+    archive = _archive(tmp_path / f"acct-{cid}.zip", {
+        "capability.json": _manifest(cid, "skill", version, display_name=name),
+        "SKILL.md": _skill_md(),
+    })
+    installer.install(archive, cid, "custom")
+
+
+def data_root_dir(account_dir: Path) -> Path:
+    return account_dir.parent.parent
+
+
+def test_list_aggregates_device_and_account_with_scope(tmp_path: Path) -> None:
+    """N1：未传 scope 的列表聚合 device+account 并逐行附 scope。"""
+    data_root, account_dir = _account_env(tmp_path)
+    _install_skill(CapabilityInstaller(data_root), tmp_path)
+    _install_account_skill(account_dir, tmp_path, "acctskill222")
+    client = _client_both(data_root, account_dir)
+
+    resp = client.get("/v1/capabilities")
+    assert resp.status_code == 200, resp.text
+    rows = {row["capability_id"]: row for row in resp.json()["capabilities"]}
+    assert rows[SKILL_ID]["scope"] == "device"
+    assert rows["acctskill222"]["scope"] == "account"
+
+    scoped = client.get("/v1/capabilities?scope=device")
+    assert scoped.status_code == 200
+    scoped_ids = {row["capability_id"] for row in scoped.json()["capabilities"]}
+    assert SKILL_ID in scoped_ids and "acctskill222" not in scoped_ids
+
+
+def test_detail_and_uninstall_reach_account_without_scope(tmp_path: Path) -> None:
+    """N1：未传 scope 的 detail/uninstall 跨域定位到账号级安装行。"""
+    data_root, account_dir = _account_env(tmp_path)
+    cid = "acctskill222"
+    _install_account_skill(account_dir, tmp_path, cid)
+    client = _client_both(data_root, account_dir)
+
+    detail = client.get(f"/v1/capabilities/{cid}/detail")
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["capability_id"] == cid
+
+    uninstalled = client.post(f"/v1/capabilities/{cid}/uninstall")
+    assert uninstalled.status_code == 200, uninstalled.text
+    assert client.get(f"/v1/capabilities/{cid}/detail").status_code == 404
+    with sqlite3.connect(account_dir / "platform.db") as conn:
+        (status,) = conn.execute(
+            "SELECT status FROM business_capability_install"
+            " WHERE scope='account' AND capability_id=?", (cid,)).fetchone()
+    assert status == "uninstalled"
+
+
+def test_dual_scope_detail_and_uninstall_prefer_device(tmp_path: Path) -> None:
+    """N1：同 ID 双域并存时 detail/uninstall 按 device 优先解析。"""
+    data_root, account_dir = _account_env(tmp_path)
+    _install_skill(CapabilityInstaller(data_root), tmp_path)
+    _install_account_skill(account_dir, tmp_path, SKILL_ID, version="2.0.0",
+                           name="账号技能")
+    client = _client_both(data_root, account_dir)
+
+    detail = client.get(f"/v1/capabilities/{SKILL_ID}/detail")
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["version"] == "1.0.0"
+    assert detail.json()["display_name"] == f"演示-{SKILL_ID}"
+
+    assert client.post(f"/v1/capabilities/{SKILL_ID}/uninstall").status_code == 200
+    with sqlite3.connect(data_root / "install.db") as conn:
+        (device_status,) = conn.execute(
+            "SELECT status FROM business_capability_install"
+            " WHERE scope='device' AND capability_id=?", (SKILL_ID,)).fetchone()
+    with sqlite3.connect(account_dir / "platform.db") as conn:
+        (account_status,) = conn.execute(
+            "SELECT status FROM business_capability_install"
+            " WHERE scope='account' AND capability_id=?", (SKILL_ID,)).fetchone()
+    assert device_status == "uninstalled" and account_status == "installed"
+
+    remaining = client.get(f"/v1/capabilities/{SKILL_ID}/detail")
+    assert remaining.status_code == 200, remaining.text
+    assert remaining.json()["version"] == "2.0.0"
+
+
+def test_operations_aggregates_scopes_with_scope_field(tmp_path: Path) -> None:
+    """N1：未传 scope 的操作对账视图聚合两域并逐行附 scope。"""
+    data_root, account_dir = _account_env(tmp_path)
+    _install_skill(CapabilityInstaller(data_root), tmp_path)
+    _install_account_skill(account_dir, tmp_path, "acctskill222")
+    client = _client_both(data_root, account_dir)
+
+    ops = client.get("/v1/capabilities/operations")
+    assert ops.status_code == 200, ops.text
+    by_cid = {row["capability_id"]: row for row in ops.json()["operations"]}
+    assert by_cid[SKILL_ID]["scope"] == "device"
+    assert by_cid["acctskill222"]["scope"] == "account"
+
+    scoped = client.get("/v1/capabilities/operations?scope=account")
+    assert scoped.status_code == 200
+    assert {row["capability_id"] for row in scoped.json()["operations"]} == {
+        "acctskill222"}

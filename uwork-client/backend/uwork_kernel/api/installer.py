@@ -157,6 +157,25 @@ def build_installer_router(
             )
         return installer
 
+    def _scope_names(scope: str | None) -> list[str]:
+        """未指定 scope 时读面聚合 device+account（账号运行时未就绪只读 device）。"""
+        if scope is not None:
+            _installer(scope)
+            return [scope]
+        return ["device", "account"] if "account" in installers else ["device"]
+
+    def _resolve_installer(
+        capability_id: str, scope: str | None
+    ) -> CapabilityInstaller:
+        """跨域定位安装行（显式 scope 单域；默认 device 优先）。"""
+        for name in _scope_names(scope):
+            installer = _installer(name)
+            if _installed_row(installer, capability_id) is not None:
+                return installer
+        _raise_install_error(
+            InstallError(CAPABILITY_NOT_INSTALLED, f"能力未安装：{capability_id}")
+        )
+
     def _validated_archive(payload: InstallPayload) -> Path:
         # 制品路径白名单：仅数据根 cache/ 内（§1.4 cache 属性；防任意路径安装）
         cache_root = (data_root / "cache").resolve()
@@ -217,8 +236,11 @@ def build_installer_router(
         )
 
     @router.get("/v1/capabilities")
-    def list_capabilities(scope: str = "device") -> dict[str, object]:
-        rows = [*list_installed_view(_installer(scope)), *builtin_skill_rows()]
+    def list_capabilities(scope: str | None = None) -> dict[str, object]:
+        rows: list[dict[str, object]] = []
+        for name in _scope_names(scope):
+            rows.extend(list_installed_view(_installer(name)))
+        rows.extend(builtin_skill_rows())
         for row in rows:
             # 无状态表（无账号上下文）＝未初始化＝已安装即启用（§3.11.1）
             cid = str(row["capability_id"])
@@ -257,9 +279,11 @@ def build_installer_router(
             }
 
     @router.post("/v1/capabilities/{capability_id}/uninstall")
-    async def uninstall_capability(capability_id: str, scope: str = "device") -> dict[str, object]:
-        installer = _installer(scope)
+    async def uninstall_capability(
+        capability_id: str, scope: str | None = None
+    ) -> dict[str, object]:
         async with lock:
+            installer = _resolve_installer(capability_id, scope)
             try:
                 impact = uninstall_impact_view(installer, capability_id)  # 卸载前校验影响面
                 row = _installed_row(installer, capability_id)
@@ -289,14 +313,19 @@ def build_installer_router(
             }
 
     @router.get("/v1/capabilities/operations")
-    def list_operations(scope: str = "device") -> dict[str, object]:
-        return {"operations": list_operations_view(_installer(scope))}
+    def list_operations(scope: str | None = None) -> dict[str, object]:
+        operations: list[dict[str, object]] = []
+        for name in _scope_names(scope):
+            operations.extend(
+                {**row, "scope": name} for row in list_operations_view(_installer(name)))
+        return {"operations": operations}
 
     @router.get("/v1/capabilities/{capability_id}/detail")
-    def capability_detail(capability_id: str, scope: str = "device") -> dict[str, object]:
+    def capability_detail(capability_id: str, scope: str | None = None) -> dict[str, object]:
         """C7：已安装详情（事实＋入口内容＋凭证键态＋组件；读本地安装目录）。"""
+        installer = _resolve_installer(capability_id, scope)
         try:
-            return installed_detail_view(_installer(scope), capability_id)
+            return installed_detail_view(installer, capability_id)
         except InstallError as exc:
             _raise_install_error(exc)
 

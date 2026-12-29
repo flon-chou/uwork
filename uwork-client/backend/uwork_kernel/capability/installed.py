@@ -286,6 +286,7 @@ def list_installed_view(installer: CapabilityInstaller) -> list[dict[str, object
                 "capability_id", "kind", "version", "origin", "status",
                 "archive_sha256", "installed_at")},
             "directory": str(installer.base_dir / str(r["directory"])),
+            "scope": installer.scope,
             "conflict": r["conflict"],
             "references": json.loads(str(r["references_json"])),
             **installed_display_meta(  # C8：展示名与摘要（读盘失败仅字段缺省，不阻断列表）

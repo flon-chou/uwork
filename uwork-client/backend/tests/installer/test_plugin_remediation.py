@@ -161,3 +161,38 @@ def test_reconcile_skips_unsatisfied_component_version(
     assert not any(
         a.action == "rederive_reference" and a.capability_id == GREET_CID
         for a in report.actions)
+
+
+def test_reconcile_ignores_custom_versions_backup(
+    data_root: Path, account_dir: Path
+) -> None:
+    """N0：自定义导入/编辑写入 .uwork-versions 备份后，对账复验不误标 broken。"""
+    from uwork_kernel.capability.custom import CustomCapabilityManager
+
+    installer = CapabilityInstaller(
+        data_root, scope="account", account_dir=account_dir,
+        before_install=lambda: None)
+    manager = CustomCapabilityManager(installer, signing_secret=b"n0-secret")
+    skill = manager.create_custom(
+        {"kind": "skill", "display_name": "自定义技能", "description": "演示",
+         "instructions": "# 指令\n正文"}, "custom", confirmed=True, method="form")
+    connector = manager.create_custom(
+        {"kind": "connector", "display_name": "自定义连接器",
+         "mcp_type": "http", "url": "https://parse.internal/mcp"},
+        "custom", confirmed=True, method="form")
+    for created in (skill, connector):
+        versions = (
+            account_dir / "capabilities"
+            / ("skills" if created.kind == "skill" else "connectors")
+            / created.capability_id / ".uwork-versions")
+        assert (versions / f"{created.version}.zip").is_file()
+
+    report = reconcile(data_root, account_dir)
+    assert skill.capability_id not in report.broken
+    assert connector.capability_id not in report.broken
+    with sqlite3.connect(account_dir / "platform.db") as conn:
+        rows = dict(conn.execute(
+            "SELECT capability_id, status FROM business_capability_install"
+            " WHERE scope='account'").fetchall())
+    assert rows[skill.capability_id] == "installed"
+    assert rows[connector.capability_id] == "installed"

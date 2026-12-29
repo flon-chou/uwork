@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
+from uwork_kernel.capability.installed import VERSIONS_DIRNAME
 from uwork_kernel.capability.plugin_manifest import (
     EXTRACTED_KINDS,
     PluginManifestError,
@@ -96,12 +97,16 @@ def _dir_state(directory: Path, expected_sha: str | None = None) -> str | None:
         return None
     actual: set[str] = set()
     for path in directory.rglob("*"):
-        if path.is_file() and path.name != INSTALL_MANIFEST_FILENAME:
-            rel = path.relative_to(directory).as_posix()
-            digest = hashlib.sha256(path.read_bytes()).hexdigest()
-            if files.get(rel) != digest:  # 逐文件摘要复验（§3.3.1）
-                return None
-            actual.add(rel)
+        if not path.is_file() or path.name == INSTALL_MANIFEST_FILENAME:
+            continue
+        rel_path = path.relative_to(directory)
+        if VERSIONS_DIRNAME in rel_path.parts:
+            continue  # 运行时版本备份不进制品清单（§3.7），复验排除
+        rel = rel_path.as_posix()
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        if files.get(rel) != digest:  # 逐文件摘要复验（§3.3.1）
+            return None
+        actual.add(rel)
     if actual != set(files):
         return None
     return "trusted"

@@ -653,11 +653,6 @@
 }
 
 /* —— 能力导入弹窗（F 泳道；§3.12.1）：两步选择与逐项授权披露 —— */
-.uw-import-actions {
-  display: flex;
-  gap: var(--uw-space-2);
-}
-
 .uw-import-head {
   display: flex;
   align-items: center;

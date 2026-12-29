@@ -350,12 +350,20 @@ describe("设置中心页面", () => {
     expect(await screen.findByRole("heading", { name: title })).toBeInTheDocument();
   });
 
-  it("深链 import=1 打开导入弹窗并走正常选择导入", async () => {
+  it("深链 import=1 打开导入弹窗，单一来源与主操作预览", async () => {
     vi.stubGlobal("uwork", windowUwork());
     renderSettings("capabilities", "/settings/capabilities?import=1");
     const dialog = await screen.findByRole("dialog", { name: "导入能力" });
-    expect(within(dialog).getByRole("button", { name: "选择 zip 文件" })).toBeInTheDocument();
-    expect(within(dialog).getByRole("button", { name: "选择目录" })).toBeInTheDocument();
+    expect(within(dialog).getByRole("radio", { name: "zip 文件" })).toBeChecked();
+    expect(within(dialog).getByRole("radio", { name: "目录" })).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: /预\s*览/ })).toBeInTheDocument();
+  });
+
+  it("深链 import=1&kind=skill 按 kind 预选导入弹窗", async () => {
+    vi.stubGlobal("uwork", windowUwork());
+    renderSettings("capabilities", "/settings/capabilities?import=1&kind=skill");
+    const dialog = await screen.findByRole("dialog", { name: "导入技能" });
+    expect(within(dialog).getByText(/SKILL\.md/)).toBeInTheDocument();
   });
 
   it("我的能力页头右侧单入口：能力市场＋导入，工具条与空态不再重复导入", async () => {
@@ -393,7 +401,7 @@ describe("设置中心页面", () => {
     expect(installed).toHaveBeenCalledTimes(1);
     await userEvent.click(screen.getByRole("button", { name: /导\s*入/ }));
     const dialog = await screen.findByRole("dialog", { name: "导入能力" });
-    await userEvent.click(within(dialog).getByRole("button", { name: "选择 zip 文件" }));
+    await userEvent.click(within(dialog).getByRole("button", { name: /预\s*览/ }));
     expect(await screen.findByText("新技能")).toBeInTheDocument();
     await userEvent.click(within(dialog).getByRole("button", { name: "确认导入" }));
     await waitFor(() => expect(installed.mock.calls.length).toBeGreaterThanOrEqual(2));

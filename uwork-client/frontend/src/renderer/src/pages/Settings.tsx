@@ -33,15 +33,29 @@ export function Settings({ section = "general" }: SettingsProps) {
   const queryClient = useQueryClient();
   const accountId = useAuthStore((session) => session?.accountId ?? null);
   const [searchParams, setSearchParams] = useSearchParams();
-  // 市场发现页「添加插件/技能/连接器」深链：带 import=1 进入即打开导入弹窗（2026-12-25）
+  // 市场发现页「添加插件／添加技能」深链：带 import=1&kind=<kind> 进入即打开导入弹窗并预选类型
   const [importOpen, setImportOpen] = useState(searchParams.get("import") === "1");
+  const importKindParam = searchParams.get("kind");
+  const importKind = importKindParam === "skill" || importKindParam === "plugin"
+    || importKindParam === "connector"
+    ? importKindParam
+    : null;
   const closeImport = () => {
     setImportOpen(false);
-    if (searchParams.get("import") === "1") {
+    if (searchParams.has("import") || searchParams.has("kind")) {
       const next = new URLSearchParams(searchParams);
       next.delete("import");
+      next.delete("kind");
       setSearchParams(next, { replace: true });
     }
+  };
+  const openImport = () => {
+    if (searchParams.has("kind")) {
+      const next = new URLSearchParams(searchParams);
+      next.delete("kind");
+      setSearchParams(next, { replace: true });
+    }
+    setImportOpen(true);
   };
   const invalidateCapabilities = () => void queryClient.invalidateQueries({
     queryKey: accountKey(accountId, "capabilities-installed"),
@@ -59,7 +73,7 @@ export function Settings({ section = "general" }: SettingsProps) {
           {section === "capabilities" && (
             <div className="uw-page-head-actions">
               <Button onClick={() => navigate("/capabilities")}>能力市场</Button>
-              <Button onClick={() => setImportOpen(true)}>导入</Button>
+              <Button onClick={openImport}>导入</Button>
             </div>
           )}
           {section === "experts" && (
@@ -86,6 +100,7 @@ export function Settings({ section = "general" }: SettingsProps) {
         {section === "capabilities" && (
           <ImportCapabilityModal
             open={importOpen}
+            kind={importKind}
             onClose={closeImport}
             onImported={invalidateCapabilities}
           />

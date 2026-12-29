@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import json
+import re
 import socket
 import sys
 import threading
@@ -97,6 +98,20 @@ def test_registry_single_use_expiry_and_revoke() -> None:
     assert registry.resolve_cli(cli_token) == "cli:p1:com.uwork/cli/cli.json"
     registry.sync_cli_scopes(set())
     assert registry.resolve_cli(cli_token) is None
+
+
+def test_spawn_tokens_are_hex_and_never_start_with_dash() -> None:
+    """令牌生成不变量：token_hex 字母表（[0-9a-f]），首字符不可能触发 argparse 选项歧义。"""
+    registry = SpawnTokenRegistry()
+    tokens = [registry.issue(f"conn-{index}") for index in range(512)]
+    tokens += [
+        registry.issue_cli(f"cli:plugin{index:04d}:com.uwork/cli/cli.json")
+        for index in range(256)
+    ]
+    assert len(set(tokens)) == len(tokens)
+    for token in tokens:
+        assert token[0] != "-"
+        assert re.fullmatch(r"[0-9a-f]{64}", token) is not None
 
 
 def test_spawn_env_endpoint_consumes_and_rejects_replay() -> None:

@@ -55,6 +55,11 @@ class SpawnGrant:
     consumed: bool = False
 
 
+def _new_spawn_token() -> str:
+    """生成 spawn 令牌：hex 字母表无 ``-``，首字符不会触发 argparse 选项歧义。"""
+    return secrets.token_hex(32)
+
+
 class SpawnTokenRegistry:
     """内核内存 spawn 令牌表（不落盘、不写日志；重放/过期一律拒）。"""
 
@@ -67,7 +72,7 @@ class SpawnTokenRegistry:
         self._cli_scope_tokens: dict[str, str] = {}
 
     def issue(self, capability_id: str) -> str:
-        token = secrets.token_urlsafe(32)
+        token = _new_spawn_token()
         now = self._clock()
         self._prune(now)
         self._grants[token] = SpawnGrant(capability_id=capability_id,
@@ -94,7 +99,7 @@ class SpawnTokenRegistry:
         existing = self._cli_scope_tokens.get(scope_id)
         if existing is not None:
             return existing
-        token = secrets.token_urlsafe(32)
+        token = _new_spawn_token()
         self._cli_tokens[token] = scope_id
         self._cli_scope_tokens[scope_id] = token
         return token
@@ -237,8 +242,8 @@ def exec_env(plan: SpawnPlan, base: Mapping[str, str] | None = None) -> dict[str
 def main(argv: list[str] | None = None) -> int:
     """uwork-connector-launch 入口：换 env 后 exec 真实命令（不打印任何凭证）。
 
-    调用方须以 ``--opt=value`` 形式传选项值：值以 ``-`` 开头时独立 argv 项会被 argparse
-    当成新选项而拒收（一次性令牌由 ``token_urlsafe`` 签发，约 1/64 以 ``-`` 开头）。
+    调用方以 ``--opt=value`` 形式传选项值；spawn 令牌由 ``token_hex`` 签发（hex 字母表，
+    首字符不会以 ``-`` 触发 argparse 选项歧义）。
     """
     parser = argparse.ArgumentParser(prog=LAUNCHER_NAME)
     parser.add_argument("--kernel-url", required=True)

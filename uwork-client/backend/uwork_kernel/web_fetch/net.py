@@ -2,8 +2,9 @@
 
 目标地址复用云端 ``SourceHttpClient`` 判据：拒绝回环/私网/链路本地/云元数据/CGNAT/
 基准段/IPv6 ULA/IPv4-mapped 内嵌私网等地址；重定向手动逐跳跟随（最多 5 跳）并逐跳
-重验（先验后连）。不自动重试、不关闭 TLS 校验重试（避免静默弱化安全面）；失败只以
-分类摘要回传，不把异常原文或响应正文带入回执与日志。
+重验（先验后连）；域名解析一次并校验后把同一地址钉扎到连接（自定义 httpcore 网络
+后端直连解析 IP，Host/SNI 保持原主机名，不再二次解析）。不自动重试、不关闭 TLS 校验
+重试（避免静默弱化安全面）；失败只以分类摘要回传，不把异常原文或响应正文带入回执与日志。
 """
 
 from __future__ import annotations
@@ -14,8 +15,10 @@ import socket
 import ssl
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Any
 from urllib.parse import urljoin, urlsplit
 
+import httpcore
 import httpx
 
 # 超时分离：不可达站 connect 快速失败，慢站 read 有独立窗口
@@ -111,17 +114,26 @@ def system_resolve(host: str) -> list[str]:
     return addresses
 
 
-def _validate_resolved_host(host: str, resolve: HostResolver) -> None:
+def _validated_addresses(host: str, resolve: HostResolver) -> list[str]:
     addresses = resolve(host)
     if not addresses:
         raise FetchFailure("network", "网络连接失败")
+    allowed: list[str] = []
     for raw_address in addresses:
-        if not allowed_address(raw_address):
+        try:
+            parsed = ipaddress.ip_address(raw_address)
+        except ValueError as exc:
+            raise FetchFailure("invalid", _BLOCKED_MESSAGE) from exc
+        if not _allowed_ip(parsed):
             raise FetchFailure("invalid", _BLOCKED_MESSAGE)
+        allowed.append(str(parsed))
+    return allowed
 
 
-def validate_url(raw: str, *, resolve: HostResolver | None = None) -> str:
-    """校验 URL 与目标地址：http/https＋主机名，拒本机/内网/元数据等目标。"""
+def _validate_target(
+    raw: str, *, resolve: HostResolver | None = None
+) -> tuple[str, tuple[str, str] | None]:
+    """校验 URL 与目标地址；域名解析一次返回（主机名, 钉扎 IP）。"""
     target = raw.strip()
     if not target:
         raise FetchFailure("invalid", "url 为空")
@@ -138,12 +150,76 @@ def validate_url(raw: str, *, resolve: HostResolver | None = None) -> str:
     if literal is not None:
         if not _allowed_ip(literal):
             raise FetchFailure("invalid", _BLOCKED_MESSAGE)
-        return target
+        return target, None
     if host.lower() == "localhost" or host.lower().endswith(".localhost"):
         raise FetchFailure("invalid", _BLOCKED_MESSAGE)
     if resolve is not None:
-        _validate_resolved_host(host, resolve)
-    return target
+        addresses = _validated_addresses(host, resolve)
+        return target, (host.lower(), addresses[0])
+    return target, None
+
+
+def validate_url(raw: str, *, resolve: HostResolver | None = None) -> str:
+    """校验 URL 与目标地址：http/https＋主机名，拒本机/内网/元数据等目标。"""
+    return _validate_target(raw, resolve=resolve)[0]
+
+
+class _PinnedNetworkBackend(httpcore.AsyncNetworkBackend):
+    """按已解析并校验的 IP 直连（不再二次解析；TLS SNI 仍由 httpcore 用原主机名）。"""
+
+    def __init__(
+        self,
+        address: str,
+        inner: httpcore.AsyncNetworkBackend | None = None,
+    ) -> None:
+        self._address = address
+        self._inner = inner if inner is not None else httpcore.AnyIOBackend()
+
+    async def connect_tcp(
+        self,
+        host: str,
+        port: int,
+        timeout: float | None = None,
+        local_address: str | None = None,
+        socket_options: Any = None,
+    ) -> httpcore.AsyncNetworkStream:
+        return await self._inner.connect_tcp(
+            self._address,
+            port,
+            timeout=timeout,
+            local_address=local_address,
+            socket_options=socket_options,
+        )
+
+    async def connect_unix_socket(
+        self,
+        path: str,
+        timeout: float | None = None,
+        socket_options: Any = None,
+    ) -> httpcore.AsyncNetworkStream:
+        return await self._inner.connect_unix_socket(
+            path, timeout=timeout, socket_options=socket_options)
+
+    async def sleep(self, seconds: float) -> None:
+        await self._inner.sleep(seconds)
+
+
+class _PinnedAsyncTransport(httpx.AsyncHTTPTransport):
+    """httpx 传输：把本次请求主机连接固定到已校验 IP，保留 Host 与 SNI。"""
+
+    def __init__(self, address: str) -> None:
+        super().__init__(trust_env=False)
+        limits = httpx.Limits()
+        self._pool = httpcore.AsyncConnectionPool(
+            ssl_context=httpx.create_ssl_context(trust_env=False),
+            max_connections=limits.max_connections,
+            max_keepalive_connections=limits.max_keepalive_connections,
+            keepalive_expiry=limits.keepalive_expiry,
+            http1=True,
+            http2=False,
+            retries=0,
+            network_backend=_PinnedNetworkBackend(address),
+        )
 
 
 async def fetch_page(
@@ -155,19 +231,29 @@ async def fetch_page(
     """抓取页面文本；重定向逐跳重验目标地址；失败分类抛 ``FetchFailure``。
 
     注入自定义 transport（测试桩）且未显式给 resolver 时跳过 DNS 解析校验；
-    真实网络路径始终解析主机并拒绝内网/回环等地址。
+    真实网络路径始终解析主机并拒绝内网/回环等地址，且将校验通过的地址钉扎到连接。
     """
     resolver = resolve
     if resolver is None and transport is None:
         resolver = system_resolve
-    current = validate_url(url, resolve=resolver)
-    async with httpx.AsyncClient(
-        timeout=WEB_FETCH_TIMEOUT,
-        follow_redirects=False,
-        transport=transport,
-        trust_env=False,
-    ) as client:
-        for hop in range(MAX_REDIRECTS + 1):
+    current = url
+    for hop in range(MAX_REDIRECTS + 1):
+        # 真实网络路径：每跳解析一次并校验，再把同一地址钉扎到连接（防 DNS 重绑定）
+        pin_resolver = resolver if transport is None else resolve
+        current, pin = _validate_target(current, resolve=pin_resolver)
+        hop_transport: httpx.AsyncBaseTransport
+        if transport is not None:
+            hop_transport = transport
+        elif pin is not None:
+            hop_transport = _PinnedAsyncTransport(pin[1])
+        else:
+            hop_transport = httpx.AsyncHTTPTransport(trust_env=False)
+        async with httpx.AsyncClient(
+            timeout=WEB_FETCH_TIMEOUT,
+            follow_redirects=False,
+            transport=hop_transport,
+            trust_env=False,
+        ) as client:
             async with client.stream("GET", current, headers=_FETCH_HEADERS) as response:
                 status = response.status_code
                 if status in _REDIRECT_STATUS:
@@ -176,10 +262,9 @@ async def fetch_page(
                         if hop == MAX_REDIRECTS:
                             raise FetchFailure("http", "重定向次数过多")
                         try:
-                            next_url = urljoin(str(response.url), location)
+                            current = urljoin(str(response.url), location)
                         except ValueError as exc:
                             raise FetchFailure("invalid", "URL 无法解析") from exc
-                        current = validate_url(next_url, resolve=resolver)
                         continue
                 if not 200 <= status < 300:
                     reason = response.reason_phrase or ""

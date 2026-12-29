@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import ssl
 
 import httpx
@@ -233,6 +234,104 @@ async def test_fetch_page_follows_relative_redirect() -> None:
         "https://example.com/a", transport=httpx.MockTransport(handler))
     assert page.url == "https://example.com/b"
     assert page.html == "ok"
+
+
+async def test_fetch_page_pins_resolved_ip_and_does_not_reresolve(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """DNS 重绑定负例：解析一次并固定连接该 IP，连接阶段不再二次解析。"""
+    received: list[str] = []
+
+    async def handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        raw = await reader.readuntil(b"\r\n\r\n")
+        received.append(raw.decode("latin1"))
+        writer.write(
+            b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n"
+            b"Content-Length: 2\r\nConnection: close\r\n\r\nok"
+        )
+        await writer.drain()
+        writer.close()
+        await writer.wait_closed()
+
+    server = await asyncio.start_server(handle, "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+    calls: list[str] = []
+
+    def resolver(host: str) -> list[str]:
+        calls.append(host)
+        if len(calls) > 1:
+            raise AssertionError("连接阶段不应二次解析 DNS（重绑定窗口）")
+        return ["127.0.0.1"]
+
+    import uwork_kernel.web_fetch.net as net_module
+
+    original_allowed_ip = net_module._allowed_ip
+    monkeypatch.setattr(
+        net_module,
+        "_allowed_ip",
+        lambda address: str(address) == "127.0.0.1" or original_allowed_ip(address),
+    )
+    try:
+        page = await fetch_page(
+            f"http://public.example:{port}/x", resolve=resolver)
+    finally:
+        server.close()
+        await server.wait_closed()
+    assert page.html == "ok"
+    assert calls == ["public.example"]
+    assert received and f"Host: public.example:{port}".lower() in received[0].lower()
+
+
+async def test_fetch_page_pins_each_redirect_hop_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    received: list[str] = []
+
+    async def handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        raw = await reader.readuntil(b"\r\n\r\n")
+        text = raw.decode("latin1")
+        received.append(text)
+        if "Host: first.example" in text:
+            writer.write(
+                b"HTTP/1.1 302 Found\r\n"
+                + f"Location: http://second.example:{port}/final\r\n".encode()
+                + b"Content-Length: 0\r\nConnection: close\r\n\r\n"
+            )
+        else:
+            writer.write(
+                b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n"
+                b"Content-Length: 4\r\nConnection: close\r\n\r\ndone"
+            )
+        await writer.drain()
+        writer.close()
+        await writer.wait_closed()
+
+    server = await asyncio.start_server(handle, "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+    calls: list[str] = []
+
+    def resolver(host: str) -> list[str]:
+        calls.append(host)
+        return ["127.0.0.1"]
+
+    import uwork_kernel.web_fetch.net as net_module
+
+    original_allowed_ip = net_module._allowed_ip
+    monkeypatch.setattr(
+        net_module,
+        "_allowed_ip",
+        lambda address: str(address) == "127.0.0.1" or original_allowed_ip(address),
+    )
+    try:
+        page = await fetch_page(
+            f"http://first.example:{port}/start", resolve=resolver)
+    finally:
+        server.close()
+        await server.wait_closed()
+    assert page.url == f"http://second.example:{port}/final"
+    assert page.html == "done"
+    assert calls == ["first.example", "second.example"]
+    assert len(received) == 2
 
 
 def test_classify_exception_maps_timeout_ssl_proxy_http_and_other() -> None:

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { describeError, errorMessage } from "../errors";
+import { chatSendMessage, describeError, errorMessage } from "../errors";
 import type { AuthCallResult } from "../../api";
 
 const result = (code: string, detail = "内部端点 /v1/chat/ 返回 SPEC-042"): AuthCallResult => ({
@@ -16,6 +16,13 @@ describe("错误文案映射", () => {
 
   it("未知错误码回落通用文案", () => {
     expect(errorMessage(result("FUTURE_CODE"))).toBe("操作未完成，请稍后重试");
+  });
+
+  it("HOOKS_REQUEST_DENIED 透出拒绝原因，缺原因时回落可读兜底", () => {
+    expect(chatSendMessage({ code: "HOOKS_REQUEST_DENIED", detail: "禁止提交密钥" }))
+      .toBe("本次请求被拒绝：禁止提交密钥");
+    expect(chatSendMessage({ code: "HOOKS_REQUEST_DENIED" }))
+      .toBe("本次请求被拒绝，请调整后重试。");
   });
 
   it("个人偏好错误码映射为可读产品文案", () => {

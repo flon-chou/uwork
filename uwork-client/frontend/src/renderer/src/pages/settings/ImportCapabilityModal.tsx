@@ -3,7 +3,7 @@
  * 本地 zip/目录（主进程弹选择框＋传输暂存，零解析）或网络来源（git/URL/marketplace.json
  * 由主进程解析来源并暂存入 cache/）→ 消费内核预览逐项披露授权要素（不披露制品正文）
  * → 确认导入（origin=custom、confirmed=true、method=import）。
- * 落盘＝installed 不自动启用；启用走既有启停面（用户独立动作）。
+ * 落盘＝installed 并按 §3.3.1 默认启用（已有显式停用保留）；启停走既有启停面。
  */
 
 import { App, Button, Flex, Input, Modal, Select, Tag, Typography, theme } from "antd";
@@ -149,7 +149,7 @@ export default function ImportCapabilityModal({
         kind: preview.kind,
         ...(preview.display_name !== "" ? { display_name: preview.display_name } : {}),
       });
-      message.success("已导入（未启用）；可在列表开关启用");
+      message.success("已导入并启用");
       onImported();
       onClose();
     } catch (reason) {
@@ -260,7 +260,7 @@ export default function ImportCapabilityModal({
             <Tag>{KIND_LABEL[preview.kind]}</Tag>
           </div>
           <Typography.Paragraph type="secondary" className="uw-import-hint">
-            将以自定义来源导入并标记「未验证发布者」；导入后不自动启用，启用走列表开关。
+            将以自定义来源导入并标记「未验证发布者」；导入后自动启用，可在列表开关停用。
           </Typography.Paragraph>
           <section className="uw-import-section" aria-label="授权要素">
             <Typography.Title level={5}>授权要素</Typography.Title>

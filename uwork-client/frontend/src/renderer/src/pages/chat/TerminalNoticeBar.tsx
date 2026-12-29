@@ -78,7 +78,7 @@ export function terminalNoticeOf(pending: PendingTerminal): TerminalNoticeModel 
     // 未开轮失败（发送占位无 reply_id）：原因由提示条主文案承接，气泡不渲染
     return {
       tone: "error",
-      title: chatSendMessage({ code: stopReason }),
+      title: chatSendMessage({ code: stopReason, detail: item.terminal?.detail }),
       description: "",
       billing,
     };

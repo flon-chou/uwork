@@ -1764,6 +1764,20 @@ describe("修正轮回归（B-1/S-1/S-5）", () => {
     expect(contentText(payload.content_parts ?? [])).toBe(payload.text);
   });
 
+  it("插件 hooks 拒绝发送：提示条透出拒绝原因", async () => {
+    const send = vi.fn().mockResolvedValue({
+      status: 403,
+      body: { detail: { code: "HOOKS_REQUEST_DENIED", message: "禁止提交密钥" } },
+    });
+    stubChat({ send });
+    renderWorkspace(["/chat"]);
+    const input = await screen.findByRole("textbox");
+    await waitFor(() => expect(document.querySelector(".uw-composer-toolbar")).toHaveTextContent("m-a"));
+    await userEvent.type(input, "测试拒绝");
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(await screen.findByText("本次请求被拒绝：禁止提交密钥")).toBeInTheDocument();
+  });
+
   it("S-1 先失败后成功：发送即清空且失败只留提示条，重发成功后回到空输入", async () => {
     const send = vi.fn()
       .mockResolvedValueOnce({ status: 422, body: { detail: "reference invalid" } })

@@ -67,6 +67,24 @@ describe("待处理终态提示条（2026-12-15）", () => {
     expect(onDismiss).toHaveBeenCalledTimes(1);
   });
 
+  it("插件 hooks 拒绝发送：提示条透出拒绝原因", () => {
+    const pending: PendingTerminal = {
+      key: "a-deny",
+      item: chatItem({
+        reply_id: undefined,
+        terminal: {
+          finished_reason: "error",
+          stop_reason: "HOOKS_REQUEST_DENIED",
+          detail: "禁止提交密钥",
+        },
+      }),
+      userItem: userItem(),
+      kind: "failed",
+    };
+    render(<TerminalNoticeBar pending={pending} onRetry={vi.fn()} onDismiss={vi.fn()} />);
+    expect(screen.getByText("本次请求被拒绝：禁止提交密钥")).toBeInTheDocument();
+  });
+
   it("积分不足类未获准入：说明取业务码短句，另给「查看额度」入口", async () => {
     const onOpenBilling = vi.fn();
     const pending: PendingTerminal = {

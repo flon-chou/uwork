@@ -73,6 +73,22 @@ describe("我的能力 · 导入预览披露（F）", () => {
     expect(screen.getByText("lsp:server-x")).toBeInTheDocument();
   });
 
+  it("导入成功提示如实已导入并启用，预披露说明自动启用", async () => {
+    stubPreview({
+      kind: "skill",
+      display_name: "演示技能",
+      entries: ["SKILL.md"],
+      authorization: [],
+      archive_path: "/data/cache/import-staging/dd/skill.zip",
+    });
+    renderModal();
+    await userEvent.click(screen.getByRole("button", { name: "选择 zip 文件" }));
+    expect(await screen.findByText("演示技能")).toBeInTheDocument();
+    expect(screen.getByText(/导入后自动启用/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "确认导入" }));
+    expect(await screen.findByText("已导入并启用")).toBeInTheDocument();
+  });
+
   it("网络来源预览（git）与来源跳过披露", async () => {
     const importPreviewSource = vi.fn(async () => ({
       status: 200,

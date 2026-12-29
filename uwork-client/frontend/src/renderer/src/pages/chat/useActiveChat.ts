@@ -599,6 +599,8 @@ export function useActiveChat(): UseActiveChatApi {
     if (cmid === null) return;
     const code = typeof (error as unknown as { code?: unknown } | undefined)?.code === "string"
       ? (error as unknown as { code: string }).code : undefined;
+    const detail = error !== undefined && error.message !== "" && error.message !== code
+      ? error.message : undefined;
     setMessages((prev) => prev.map((info) => (
       info.message.client_message_id === cmid && info.status === "loading"
         ? {
@@ -609,7 +611,13 @@ export function useActiveChat(): UseActiveChatApi {
             ...info.message,
             lifecycle: status === "error" ? "error" : status === "abort" ? "interrupted" : info.message.lifecycle,
             ...(status === "error"
-              ? { terminal: { finished_reason: "error", ...(code !== undefined ? { stop_reason: code } : {}) } }
+              ? {
+                terminal: {
+                  finished_reason: "error",
+                  ...(code !== undefined ? { stop_reason: code } : {}),
+                  ...(detail !== undefined ? { detail } : {}),
+                },
+              }
               : {}),
           },
         }

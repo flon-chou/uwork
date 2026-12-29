@@ -51,6 +51,7 @@ const MESSAGES: Record<string, string> = {
   CHAT_BRANCH_TARGET_INVALID: "仅已完成的助手回复支持创建分支任务。",
   CHAT_BRANCH_CONFLICT: "当前任务暂不能创建分支任务，请稍后重试。",
   CHAT_BRANCH_FAILED: "创建分支任务失败，请重试。",
+  HOOKS_REQUEST_DENIED: "本次请求被拒绝，请调整后重试。",
   DEVICE_REGISTRATION_FAILED: "设备身份初始化或登记失败，请重试。",
   LOCAL_DEVICE_IDENTITY_MISMATCH: "本机设备身份与已有记录不一致，请恢复设备密钥后重试。",
   LOCAL_DEVICE_ACCOUNT_CONFLICT: "该账号已绑定其他云端设备，请先注销旧设备。",
@@ -174,6 +175,10 @@ export function errorCodeMessage(code: string): string | undefined {
 
 export function chatSendMessage(result: { code?: string; detail?: string }): string {
   if (modelUnavailableKindOf({ code: result.code }) !== null) return MODEL_UNAVAILABLE_MESSAGE;
+  if (result.code === "HOOKS_REQUEST_DENIED") {
+    const reason = (result.detail ?? "").trim();
+    return reason !== "" ? `本次请求被拒绝：${reason}` : "本次请求被拒绝，请调整后重试。";
+  }
   if (result.code !== undefined && MESSAGES[result.code] !== undefined) {
     return MESSAGES[result.code];
   }

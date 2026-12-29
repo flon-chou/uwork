@@ -359,6 +359,8 @@ export type ChatTransport = "connected" | "reconnecting" | "offline" | "closed";
 export interface ChatTerminal {
   finished_reason: string;
   stop_reason?: string;
+  /** 发送失败的可读原因（按错误码映射后展示，如 HOOKS_REQUEST_DENIED）。 */
+  detail?: string;
   user_text?: string;
   retryable?: boolean;
   /** 供应商错误（§8.16.2 透传；失败终态结构化卡的数据源）。 */

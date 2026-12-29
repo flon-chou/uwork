@@ -226,9 +226,10 @@
   - Given 会话（含子 Agent/worker）中模型调用内置 `WebFetch` 且 URL 为合法 http/https 地址，When 抓取成功，Then 返回转为可读 Markdown 的页面正文（`<title>` 作为 `# 标题`），剔除脚本/样式/导航等噪音；工具只读，经官方只读快路径自动放行，不产生权限确认卡与规则注入。
   - Given 页面正文超过单回执上限，When 返回，Then 截断尾部给出总量与 `start_index` 续读偏移；模型可带 `start_index` 续读，尾段无截断标记；`start_index` 超界显式报总长。
   - Given URL 为空、非 http/https、无主机名或 `start_index` 非法，When 调用，Then 返回明确错误块且不发起请求。
+  - Given URL 目标为回环/私网/链路本地/云元数据/CGNAT/基准段/IPv6 ULA/IPv4-mapped 内嵌私网等地址，或重定向至此类地址，When 调用，Then 拒绝对目标发起请求（IP 字面量与 localhost 直接拒，域名逐地址校验，重定向最多 5 跳逐跳先验后连），返回地址不允许的失败回执。
   - Given 请求超时、TLS 证书校验失败、代理失败、HTTP 4xx/5xx、不支持的内容类型或响应体超上限，When 抓取，Then 返回 ≤300 字符的单行失败回执（含主机名与原因），不自动重试、不关闭 TLS 校验重试、不返回页面正文；运行日志仅记固定事件短语＋分类与耗时，不落 URL、主机名、页面正文或异常 message。
   - Given 抓取成功，When 投影本轮监控，Then 来源记录为 `{role: source, origin: web_fetch, entry_kind: website, title, url?}`，URL 仅 http/https、不携凭据；普通查询串与片段保留以支持打开，路径/查询/片段含 token、secret、password、api_key 等敏感词时不登记 url（只展示标题并禁打开）；失败抓取、模型正文网址不登记来源；无可核验记录时 `coverage` 记缺口。
-  - Given 未提供浏览器渲染/JS 执行/登录认证/POST/二进制/PDF/搜索能力，When 调用，Then 明确不支持；不改变 US-CLI-68 的「不提供以浏览器读取网页的 Agent 工具面」硬约束；不拦截本机/内网地址（按 QwenPaw 口径仅校验 http/https 与主机名）。
+  - Given 未提供浏览器渲染/JS 执行/登录认证/POST/二进制/PDF/搜索能力，When 调用，Then 明确不支持；不改变 US-CLI-68 的「不提供以浏览器读取网页的 Agent 工具面」硬约束。
 - **界面与交互要点**：执行链工具标题「抓取网页」，行摘要沿用既有目标值截断披露（URL）；无新增权限卡或设置项；自动放行。任务监控「来源」区的网页来源整行可点击，在右侧停靠区内置浏览器打开，悬停提示抓取地址（2026-12-28）。
 - **异常与边界**：不实现 WebSearch、缓存、跨轮预算/熔断或浏览器渲染；失败仅影响本次工具结果，不升级为页面或整轮错误。
 
@@ -239,6 +240,7 @@
 | 正常 | 抓取网页 | 合法 http/https URL | 调用 WebFetch | 返回带标题的可读 Markdown；来源登记 website |
 | 正常 | 长页续读 | 正文超回执上限 | 带 start_index 续读 | 按偏移返回下一段；尾段无截断标记 |
 | 边界 | 非法输入 | URL 为空/非 http(s)/start_index 非法 | 调用 | 明确错误块，不发起请求 |
+| 边界 | 目标地址不允许 | 回环/私网/链路本地/元数据/CGNAT/基准测试/IPv6 ULA/IPv4-mapped 或重定向至此 | 调用 | 拒绝请求，返回地址不允许失败回执 |
 | 异常 | 网络/证书/状态码/类型/超大失败 | 外站异常 | 调用 | ≤300 字符失败回执；不重试不降级校验；来源不登记 |
 | 红线 | 日志零正文 | URL 含唯一标记、页面含正文 | 失败抓取 | 日志与回执不含 URL/正文/异常 message |
 

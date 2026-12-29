@@ -140,7 +140,7 @@ def build_chat_router(
     sidebar = ChatSidebarService(
         account_id=account_id, db_path=db_path, official=official, spaces=spaces,
         revision_of=status_hub.revision_of if status_hub is not None else None)
-    switch = ModelSwitchService(official=official, models=models)
+    switch = ModelSwitchService(official=official, models=models, hooks=hooks)
     permission_mode = PermissionModeService(official=official, spaces=spaces)
     hitl = ChatHitlService(
         official=official, cloud=cloud, close=close,

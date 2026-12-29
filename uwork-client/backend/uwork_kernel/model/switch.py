@@ -31,6 +31,7 @@ SWITCH_STATUS_CONFLICT = "conflict"
 SWITCH_STATUS_INVALID = "invalid"
 SWITCH_STATUS_FAILED = "failed"
 SWITCH_STATUS_NOT_FOUND = "not_found"
+SWITCH_STATUS_DENIED = "denied"
 
 _MESSAGES = {
     SWITCH_STATUS_APPLIED: "切换成功，下一轮开始生效",
@@ -65,12 +66,22 @@ class SwitchModelResponse(BaseModel):
     effective: dict[str, Any] | None = None
 
 
+def _session_model_of(view: dict[str, Any]) -> str | None:
+    """官方会话当前 chat_model_config.model（切换前 from_model 来源）。"""
+    session = view.get("session", view)
+    config = session.get("config") if isinstance(session, dict) else None
+    chat = config.get("chat_model_config") if isinstance(config, dict) else None
+    model = chat.get("model") if isinstance(chat, dict) else None
+    return model if isinstance(model, str) and model else None
+
+
 class ModelSwitchService:
     """model_id→配置解析→会话归属解析→官方 PATCH 的编排；无 credential 往返。"""
 
-    def __init__(self, *, official: Any, models: Any) -> None:
+    def __init__(self, *, official: Any, models: Any, hooks: Any = None) -> None:
         self._official = official
         self._models = models
+        self._hooks = hooks
 
     async def switch(self, session_id: str, model_id: str) -> SwitchResult:
         try:
@@ -86,6 +97,15 @@ class ModelSwitchService:
             return SwitchResult(
                 SWITCH_STATUS_NOT_FOUND, 404, _MESSAGES[SWITCH_STATUS_NOT_FOUND]
             )
+        from_model = _session_model_of(view)
+        if self._hooks is not None:
+            denied = await self._hooks.pre_model_switch(
+                session_id, from_model=from_model, to_model=model_id
+            )
+            if denied is not None:
+                return SwitchResult(
+                    SWITCH_STATUS_DENIED, 403, f"hooks 拒绝切换模型：{denied}"
+                )
         try:
             credential_id = await self._official.ensure_credential(resolved["credential_data"])
         except Exception as exc:
@@ -100,6 +120,10 @@ class ModelSwitchService:
         except Exception as exc:
             return self._official_failure(exc)
         effective = (record.get("config") or {}).get("chat_model_config")
+        if self._hooks is not None:
+            await self._hooks.post_model_switch(
+                session_id, from_model=from_model, to_model=model_id
+            )
         return SwitchResult(
             SWITCH_STATUS_APPLIED,
             200,

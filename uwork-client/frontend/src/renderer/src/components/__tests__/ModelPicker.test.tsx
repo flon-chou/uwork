@@ -356,6 +356,13 @@ describe("ModelPicker", () => {
     expect(modelSwitchPresentation({ status: 502, body: { status: "failed" } }))
       .toMatchObject({ kind: "error" });
   });
+
+  it("PreModelSwitch 钩子拒绝时展示服务端原因", () => {
+    expect(modelSwitchPresentation({
+      status: 403,
+      body: { status: "denied", message: "hooks 拒绝切换模型：禁止切换" },
+    })).toEqual({ kind: "error", message: "hooks 拒绝切换模型：禁止切换" });
+  });
 });
 
 describe("ModelPicker 键盘语义（T12A/A4）", () => {

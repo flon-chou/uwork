@@ -88,6 +88,11 @@ export function modelSwitchPresentation(result: AuthCallResult): {
   if (status === "invalid" || result.status === 422) {
     return { kind: "invalid", message: "参数无效，切换未生效" };
   }
+  if (status === "denied" || result.status === 403) {
+    const message = typeof result.body.message === "string" && result.body.message !== ""
+      ? result.body.message : "模型切换被拒绝";
+    return { kind: "error", message };
+  }
   return { kind: "error", message: errorMessage(result) };
 }
 

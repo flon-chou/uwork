@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from fastapi import APIRouter, HTTPException, Response
 from pydantic import BaseModel
@@ -47,6 +47,8 @@ def _space_http(exc: Exception) -> HTTPException:
 
 def build_spaces_router(
     manager: SpaceWorkspaceManager,
+    *,
+    hooks: Any = None,
 ) -> APIRouter:
     """泳道 a 空间产品面路由（§8.13 登记；账号运行时挂接，票据鉴权复用壳层）。"""
 
@@ -89,8 +91,9 @@ def build_spaces_router(
         return {"archived": manager.list_archived_sessions()}
 
     @router.post("/v1/sessions/{session_id}/archive", status_code=204)
-    def archive_session(session_id: str) -> Response:
-        manager.archive_session(session_id)
+    async def archive_session(session_id: str) -> Response:
+        if manager.archive_session(session_id) and hooks is not None:
+            await hooks.session_end(session_id, "archive")
         return Response(status_code=204)
 
     @router.post("/v1/sessions/{session_id}/unarchive", status_code=204)

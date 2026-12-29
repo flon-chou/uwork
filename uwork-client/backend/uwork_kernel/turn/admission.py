@@ -89,6 +89,7 @@ class BillingRoundMiddleware(MiddlewareBase):
         workspace_id_of: Callable[[str, str, str], Awaitable[str | None]],
         *,
         wake_gate: Any = None,
+        hooks: Any = None,
     ) -> None:
         self._billing = billing
         self._pending = pending
@@ -101,6 +102,7 @@ class BillingRoundMiddleware(MiddlewareBase):
         self._agent_id = agent_id
         self._workspace_id_of = workspace_id_of
         self._wake_gate = wake_gate
+        self._hooks = hooks
         self._reply_id: str | None = None
         self._billable = False
         self._admission_request: _AdmissionRequest | None = None
@@ -281,13 +283,20 @@ class BillingRoundMiddleware(MiddlewareBase):
                             f"内核守卫拒绝新工具执行（{code}）：仅已发出的单次调用完成",
                             stop_reason=reason,
                         )
-                if etype == "REQUIRE_USER_CONFIRM":
-                    # 本地 awaiting＋云端 best-effort awaiting；官方事件原样 yield
-                    self._pending.transition(
-                        reply_id, run_state=RunState.AWAITING_PERMISSION
-                    )
-                    if self._billable:
-                        await best_effort_awaiting(self._billing, reply_id)
+                if etype in ("REQUIRE_USER_CONFIRM", "REQUIRE_EXTERNAL_EXECUTION"):
+                    if etype == "REQUIRE_USER_CONFIRM":
+                        # 本地 awaiting＋云端 best-effort awaiting；官方事件原样 yield
+                        self._pending.transition(
+                            reply_id, run_state=RunState.AWAITING_PERMISSION
+                        )
+                        if self._billable:
+                            await best_effort_awaiting(self._billing, reply_id)
+                    if self._hooks is not None:
+                        await self._hooks.notification(
+                            self._session_id,
+                            "permission_prompt"
+                            if etype == "REQUIRE_USER_CONFIRM" else "needs_input",
+                        )
                 if etype == "REPLY_END":
                     # 外层框架中间件（团队续轮/步骤提交等）可吞 REPLY_END 强制续轮：以最后一次为准
                     finished_args = official_terminal_args(event)

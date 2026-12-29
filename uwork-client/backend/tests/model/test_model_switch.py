@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 from pathlib import Path
 
 import httpx
@@ -108,6 +109,76 @@ def test_idle_switch_applies_and_returns_effective(tmp_path, monkeypatch):
         assert body["effective"]["type"] == "uwork_gateway_credential"
         assert "api_key" not in body["effective"]
         assert _current_model(client, agent_id, session_id) == "gpt-switched"
+
+
+def _write_switch_user_hooks(tmp_path: Path, hooks: dict[str, object]) -> Path:
+    account_dir = tmp_path / "data-root" / "accounts" / ACCOUNT
+    path = account_dir / "hooks" / "hooks.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        json.dumps({"hooks": hooks}, ensure_ascii=False), encoding="utf-8"
+    )
+    return account_dir / "hook-data"
+
+
+_PRE_SWITCH_SCRIPT = (
+    'input=$(cat)\n'
+    'printf \'%s\\n\' "$input" >> "$HOOK_DATA/pre.log"\n'
+    'case "$input" in\n'
+    '  *\'"to_model":"gpt-blocked"\'*) '
+    'printf \'%s\' \'{"decision":"deny","reason":"禁止切换"}\' ;;\n'
+    'esac\n'
+)
+_POST_SWITCH_SCRIPT = (
+    'input=$(cat)\n'
+    'printf \'%s\\n\' "$input" >> "$HOOK_DATA/post.log"\n'
+)
+
+
+def test_model_switch_hooks_deny_and_post_observation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PreModelSwitch deny 拒切换且不改状态；成功后 PostModelSwitch 观测（§3.20.8）。"""
+    with _runtime(tmp_path, monkeypatch) as (client, _app, agent_id, session_id, _cred):
+        data_dir = _write_switch_user_hooks(tmp_path, {
+            "PreModelSwitch": [{"hooks": [{
+                "type": "command", "command": _PRE_SWITCH_SCRIPT}]}],
+            "PostModelSwitch": [{"hooks": [{
+                "type": "command", "command": _POST_SWITCH_SCRIPT}]}],
+        })
+        denied = client.patch(
+            f"/v1/sessions/{session_id}/model",
+            json={"model_id": "gpt-blocked"},
+        )
+        assert denied.status_code == 403, denied.text
+        denied_body = denied.json()
+        assert denied_body["status"] == "denied"
+        assert "禁止切换" in denied_body["message"]
+        assert _current_model(client, agent_id, session_id) == "gpt-initial"
+        assert not (data_dir / "post.log").exists()
+
+        applied = client.patch(
+            f"/v1/sessions/{session_id}/model",
+            json={"model_id": "gpt-switched"},
+        )
+        assert applied.status_code == 200, applied.text
+        assert _current_model(client, agent_id, session_id) == "gpt-switched"
+        pre_events = [
+            json.loads(line)
+            for line in (data_dir / "pre.log").read_text(encoding="utf-8").splitlines()
+        ]
+        assert [item["hook_event_name"] for item in pre_events] == [
+            "PreModelSwitch", "PreModelSwitch",
+        ]
+        assert pre_events[1]["from_model"] == "gpt-initial"
+        assert pre_events[1]["to_model"] == "gpt-switched"
+        post_events = [
+            json.loads(line)
+            for line in (data_dir / "post.log").read_text(encoding="utf-8").splitlines()
+        ]
+        assert [item["hook_event_name"] for item in post_events] == ["PostModelSwitch"]
+        assert post_events[0]["from_model"] == "gpt-initial"
+        assert post_events[0]["to_model"] == "gpt-switched"
 
 
 def test_unknown_session_is_not_found_and_state_unchanged(tmp_path, monkeypatch):

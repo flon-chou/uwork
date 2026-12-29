@@ -399,3 +399,45 @@ def test_merge_session_and_post_contexts_ignore_pair() -> None:
         assert agg.contexts == ("c1", "c2")
         assert agg.decision is None
         assert agg.failed
+
+
+def test_validate_hook_output_product_observations() -> None:
+    for event in ("SessionEnd", "Notification", "PostModelSwitch"):
+        assert validate_hook_output(event, b'{"additional_context":"x"}') == (
+            {"additional_context": "x"}, None)
+        assert validate_hook_output(event, b"{}") == (None, "invalid_output")
+        assert validate_hook_output(
+            event, b'{"decision":"allow"}') == (None, "invalid_output")
+
+
+def test_validate_hook_output_pre_model_switch() -> None:
+    assert validate_hook_output("PreModelSwitch", b'{"decision":"allow"}') == (
+        {"decision": "allow"}, None)
+    assert validate_hook_output(
+        "PreModelSwitch", b'{"decision":"deny","reason":"no"}'
+    ) == ({"decision": "deny", "reason": "no"}, None)
+    assert validate_hook_output("PreModelSwitch", b"{}") == (None, "invalid_output")
+    assert validate_hook_output(
+        "PreModelSwitch", b'{"decision":"deny"}') == (None, "invalid_output")
+    assert validate_hook_output(
+        "PreModelSwitch", b'{"additional_context":"x"}') == (None, "invalid_output")
+
+
+def test_merge_product_events_decision_and_contexts() -> None:
+    from uwork_kernel.capability.hooks_runtime import HookResult
+
+    for event in ("SessionEnd", "Notification", "PostModelSwitch"):
+        agg = merge_hook_results(event, [
+            HookResult(True, {"additional_context": "c1"}),
+            HookResult(True, None),
+            HookResult(True, {"additional_context": "c2"}),
+        ])
+        assert agg.contexts == ("c1", "c2") and agg.decision is None
+    denied = merge_hook_results("PreModelSwitch", [
+        HookResult(True, {"decision": "allow"}),
+        HookResult(True, {"decision": "deny", "reason": "blocked"}),
+    ])
+    assert denied.decision == "deny" and denied.reasons == ("blocked",)
+    allowed = merge_hook_results(
+        "PreModelSwitch", [HookResult(True, {"decision": "allow"})])
+    assert allowed.decision == "allow" and allowed.reasons == ()

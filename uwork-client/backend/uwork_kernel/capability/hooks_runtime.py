@@ -40,10 +40,14 @@ _ENV_OUTPUT_KEYS = {
     "PostCompact": frozenset({"additional_context"}),
     "StopFailure": frozenset({"additional_context"}),
     "Interrupt": frozenset({"additional_context"}),
+    "SessionEnd": frozenset({"additional_context"}),
+    "Notification": frozenset({"additional_context"}),
+    "PostModelSwitch": frozenset({"additional_context"}),
 }
 _CONTEXT_EVENTS = frozenset({
     "SessionStart", "PostToolUse", "PostToolUseFailure",
     "PreCompact", "PostCompact", "StopFailure", "Interrupt",
+    "SessionEnd", "Notification", "PostModelSwitch",
 })
 
 
@@ -227,7 +231,7 @@ def validate_hook_output(
         ):
             return dict(parsed), None
         return None, "invalid_output"
-    if event in ("PreToolUse", "PermissionRequest"):
+    if event in ("PreToolUse", "PermissionRequest", "PreModelSwitch"):
         if parsed == {"decision": "allow"}:
             return {"decision": "allow"}, None
         if (
@@ -264,7 +268,7 @@ def merge_hook_results(event: str, results: Sequence[HookResult]) -> HookAggrega
                 reasons.append(str(decision["reason"]))
             elif "additional_context" in decision:
                 contexts.append(str(decision["additional_context"]))
-        elif event in ("PreToolUse", "PermissionRequest"):
+        elif event in ("PreToolUse", "PermissionRequest", "PreModelSwitch"):
             if decision.get("decision") == "deny":
                 reasons.append(str(decision["reason"]))
             elif decision.get("decision") == "allow":
@@ -273,7 +277,7 @@ def merge_hook_results(event: str, results: Sequence[HookResult]) -> HookAggrega
             reasons.append(str(decision["reason"]))
     failed = any(not result.ok for result in results)
     details = tuple(result.detail for result in results if not result.ok)
-    if event in ("PreToolUse", "PermissionRequest"):
+    if event in ("PreToolUse", "PermissionRequest", "PreModelSwitch"):
         decision_name = "deny" if reasons else "allow" if allows else None
     elif event == "UserPromptSubmit":
         decision_name = "deny" if reasons else None

@@ -126,6 +126,7 @@ class SpaceDeleteService:
         memory: Any = None,
         sessions: Any = None,
         cloud: Any = None,
+        hooks: Any = None,
     ) -> None:
         self._account = account_id
         self._db_path = db_path
@@ -135,7 +136,7 @@ class SpaceDeleteService:
         self._guard = sessions or SessionDeleteService(
             account_id, db_path, official, attachments=attachments,
             audit=audit if audit is not None else AuditWriter(),
-            memory=memory, cloud=cloud,
+            memory=memory, cloud=cloud, hooks=hooks,
         )
 
     async def delete_space(self, command: DeleteSpaceCommand) -> SpaceDeleteResult:
@@ -283,6 +284,7 @@ def build_delete_services(
     official: Any,
     cloud: Any = None,
     memory: Any = None,
+    hooks: Any = None,
 ) -> tuple[SessionDeleteService, SpaceDeleteService]:
     """删除域服务装配（账号运行时装配；审计写入器与附件库随服务单例）。
 
@@ -294,10 +296,10 @@ def build_delete_services(
     attachments = AttachmentStore(db_path)
     sessions = SessionDeleteService(
         account_id, db_path, official, attachments=attachments, audit=audit,
-        memory=memory, cloud=cloud,
+        memory=memory, cloud=cloud, hooks=hooks,
     )
     spaces = SpaceDeleteService(
         account_id, db_path, official, attachments=attachments, audit=audit,
-        memory=memory, sessions=sessions, cloud=cloud,
+        memory=memory, sessions=sessions, cloud=cloud, hooks=hooks,
     )
     return sessions, spaces

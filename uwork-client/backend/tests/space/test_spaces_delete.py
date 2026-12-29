@@ -708,6 +708,44 @@ async def test_organization_space_permanent_delete_is_rejected(platform_db: Path
     assert official.deleted == []
 
 
+class _RecordingHooks:
+    def __init__(self) -> None:
+        self.ended: list[tuple[str, str]] = []
+
+    async def session_end(self, session_id: str, reason: str) -> None:
+        self.ended.append((session_id, reason))
+
+
+async def test_delete_session_emits_session_end_hook(
+    platform_db: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """会话永久删除触发 SessionEnd(reason=delete)（§3.20.8 产品挂点）。"""
+    db = platform_db
+    seed_space(db, "sp-1", ["s-1"], kind="default")
+    official = RecordingOfficialClient(session_id="s-1", workspace_id="w")
+    monkeypatch.setenv("UWORK_DATA_ROOT", str(db.parent.parent.parent))
+    hooks = _RecordingHooks()
+    app = FastAPI()
+    app.include_router(
+        build_spaces_delete_router(
+            account_id=ACCOUNT,
+            account_dir=db.parent,
+            official=official,
+            cloud=RecordingCloud(),
+            memory=RecordingMemoryCleanup(),
+            hooks=hooks,
+        )
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://kernel"
+    ) as client:
+        response = await client.delete("/v1/sessions/s-1")
+        assert response.status_code == 204, response.text
+        missing = await client.delete("/v1/sessions/s-missing")
+        assert missing.status_code == 204, missing.text
+    assert hooks.ended == [("s-1", "delete")]
+
+
 async def test_delete_endpoints_map_errors_and_idempotent_204(
     platform_db: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

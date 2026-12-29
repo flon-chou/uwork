@@ -82,6 +82,7 @@ class SessionDeleteService:
         audit: Any = None,
         memory: Any = None,
         cloud: Any = None,
+        hooks: Any = None,
     ) -> None:
         self._account = account_id
         self._db_path = db_path
@@ -90,6 +91,7 @@ class SessionDeleteService:
         self.memory = memory
         self._audit = audit
         self._cloud = cloud
+        self._hooks = hooks
 
     # —— 产品接口（会话直删；空间级联经 preflight/delete 两步守卫复用） ——
 
@@ -115,6 +117,8 @@ class SessionDeleteService:
         self._cleanup_local_rows(session_id, space_id, already_deleted)
         warnings: list[str] = []
         space_deleted = cascade and self._finalize_default_space(space_id, warnings)
+        if self._hooks is not None:
+            await self._hooks.session_end(session_id, "delete")
         return SessionDeleteResult(
             session_id=session_id,
             already_deleted=already_deleted,

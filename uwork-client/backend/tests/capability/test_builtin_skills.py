@@ -270,8 +270,8 @@ def test_bundled_plugin_creator_asset_loadable() -> None:
     from agentscope.skill import LocalSkillLoader
 
     sources = builtin_skill_sources()
-    assert [source.name for source in sources] == [
-        "automation-creator", "plugin-creator"]
+    # 随包技能集按资产枚举推导：新增内置技能不必改本判据
+    assert "plugin-creator" in {item.name for item in sources}
     source = next(item for item in sources if item.name == "plugin-creator")
     text = (source.directory / "SKILL.md").read_text(encoding="utf-8")
     assert text.startswith("---\n")

@@ -24,6 +24,7 @@ from agentscope.tool import ToolResponse
 from tests.support.schema import create_platform_schema
 from uwork_kernel.capability.acting import normalized_tool_arguments
 from uwork_kernel.capability.assembly import AssemblyInput
+from uwork_kernel.capability.builtin_skills import builtin_skill_sources
 from uwork_kernel.capability.plugin_manifest import component_capability_id
 from uwork_kernel.capability.references import (
     CapabilityPart,
@@ -1212,9 +1213,9 @@ def test_referenced_skill_replaces_its_default_entry(
 
     env = _round_env(tmp_path, monkeypatch, "r-1")
     mw = env["mw"]
+    bundled = [source.name for source in builtin_skill_sources()]
     default = asyncio.run(mw.skill_store.list_skills())
-    assert sorted(s.name for s in default) == [
-        "automation-creator", "plugin-creator", "same"]
+    assert sorted(s.name for s in default) == sorted([*bundled, "same"])
     shell = _AgentShell(env)
     shell.toolkit = Toolkit(skills_or_loaders=default)
     mw.reply_id = env["reply_id"]
@@ -1222,8 +1223,8 @@ def test_referenced_skill_replaces_its_default_entry(
 
     asyncio.run(mw._assemble(shell, resume=False))
 
-    assert sorted(s.name for s in shell.toolkit.tool_groups[0].skills_or_loaders) == [
-        "automation-creator", "cap_aaaaaaaaaaaa", "plugin-creator"]
+    assert sorted(s.name for s in shell.toolkit.tool_groups[0].skills_or_loaders) == sorted(
+        [*bundled, "cap_aaaaaaaaaaaa"])
 
 
 def test_resume_after_disable_records_failed_snapshot(

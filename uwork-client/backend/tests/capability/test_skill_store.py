@@ -18,7 +18,7 @@ from typing import Any
 import pytest
 
 from uwork_kernel.capability.assembly import AssemblyInput
-from uwork_kernel.capability.builtin_skills import BUILTIN_ORIGIN
+from uwork_kernel.capability.builtin_skills import BUILTIN_ORIGIN, builtin_skill_sources
 from uwork_kernel.capability.references import ReferenceDirectory, ReferenceError
 from uwork_kernel.capability.skill_store import SkillStore
 from uwork_kernel.capability.state import CapabilityStateStore
@@ -93,6 +93,11 @@ def _store_root() -> Path:
 def _installed(entries: list[Any]) -> list[Any]:
     """已安装技能条目（排除随内核分发的内置技能，§3.12.4）。"""
     return [entry for entry in entries if entry.origin != BUILTIN_ORIGIN]
+
+
+def _bundled_skill_names() -> list[str]:
+    """随包分发的内置技能名（按资产枚举推导，新增内置技能不必改判据）。"""
+    return sorted(source.name for source in builtin_skill_sources())
 
 
 def _root_names() -> list[str]:
@@ -213,8 +218,7 @@ async def test_policy_outside_skill_is_not_effective(env: SimpleNamespace) -> No
 async def test_without_installed_skills_policy_is_not_read(env: SimpleNamespace) -> None:
     store = _store(env, {"organization": {"status": "active"}})
     entries = await store.entries()
-    assert sorted(e.skill.name for e in entries) == [
-        "automation-creator", "plugin-creator"]
+    assert sorted(e.skill.name for e in entries) == _bundled_skill_names()
     assert env.calls == []
 
 
@@ -278,13 +282,12 @@ async def test_workspace_lists_effective_set_and_ignores_legacy_seed(
         skills=_store(env))
     workspace = await manager.get_workspace(ACCOUNT, "agent1", "session1")
     try:
+        expected = sorted([*_bundled_skill_names(), "skill-a"])
         assert sorted(s.name for s in await workspace.list_skills(
-            agent_id="agent1")) == ["automation-creator", "plugin-creator", "skill-a"]
+            agent_id="agent1")) == expected
         assert sorted(s.name for s in await workspace.list_skills(
-            agent_id="never-seen")) == [
-            "automation-creator", "plugin-creator", "skill-a"]
-        assert sorted(s.name for s in await workspace.list_skills()) == [
-            "automation-creator", "plugin-creator", "skill-a"]
+            agent_id="never-seen")) == expected
+        assert sorted(s.name for s in await workspace.list_skills()) == expected
         # 覆写是隔离的承重点：官方实现仍会从旧种子复活
         assert [s.name for s in await LocalWorkspace.list_skills(
             workspace, agent_id="never-seen")] == ["legacy"]
@@ -306,7 +309,7 @@ async def test_workspace_hides_disabled_then_uninstalled_skill_for_unseen_agent(
         env.state.set_enabled(SKILL_A, False)
         env.installer.uninstall(SKILL_A)
         assert sorted(s.name for s in await workspace.list_skills(
-            agent_id="never-seen")) == ["automation-creator", "plugin-creator"]
+            agent_id="never-seen")) == _bundled_skill_names()
     finally:
         await manager.close_all()
 

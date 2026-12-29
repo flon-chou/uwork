@@ -202,8 +202,8 @@ def test_creator_draft_import_e2e_confirmed_and_components(env) -> None:
         store = SkillStore(runtime_paths.account_skills_dir(ACCOUNT), directory)
         return sorted(entry.skill.name for entry in await store.entries())
 
-    assert asyncio.run(skill_names()) == [
-        "automation-creator", "meeting-minutes", "plugin-creator"]
+    bundled = [source.name for source in builtin_skill_sources()]
+    assert asyncio.run(skill_names()) == sorted([*bundled, "meeting-minutes"])
 
 
 def test_org_disabled_creator_hidden_and_reference_policy_denied(env) -> None:

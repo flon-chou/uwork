@@ -669,6 +669,16 @@
   line-height: 1.6;
 }
 
+.uw-form-item-flush.ant-form-item {
+  margin-bottom: 0;
+}
+
+.uw-form-item-grow.ant-form-item {
+  flex: 1;
+  min-width: 0;
+  margin-bottom: 0;
+}
+
 /* —— 能力导入弹窗（F 泳道；§3.12.1）：两步选择与逐项授权披露 —— */
 .uw-import-head {
   display: flex;

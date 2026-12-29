@@ -397,8 +397,8 @@ export default function ConnectorRegisterModal({
                   <Input aria-label="参数" placeholder="空格分隔多个参数，如 -y @scope/pkg" />
                 </Form.Item>
                 <Form.Item
+                  className="uw-form-item-flush"
                   label="环境变量凭证键（只登记键名，值在我的能力页授权时写入系统安全存储）"
-                  style={{ marginBottom: 0 }}
                 >
                   <Form.List name="env_keys">
                     {(fields, { add, remove }) => (
@@ -406,8 +406,8 @@ export default function ConnectorRegisterModal({
                         {fields.map((field, index) => (
                           <Flex key={field.key} gap={token.marginXS} align="center">
                             <Form.Item
+                              className="uw-form-item-grow"
                               name={field.name}
-                              style={{ flex: 1, marginBottom: 0 }}
                               rules={[{
                                 validator: (_, value?: string) => {
                                   const key = (value ?? "").trim();

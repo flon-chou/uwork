@@ -629,3 +629,53 @@
   gap: var(--uw-space-2);
   flex-wrap: wrap;
 }
+
+/* Hooks 统一聚合页（§3.20.8）：复用设置 token，不引入新视觉体系。 */
+.uw-hooks-toolbar {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: var(--uw-space-3);
+}
+.uw-hooks-row-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--uw-space-2);
+}
+.uw-hooks-source {
+  color: var(--uw-text-secondary);
+}
+.uw-hooks-skipped {
+  margin: 0;
+  padding-left: var(--uw-space-4);
+  color: var(--uw-text-secondary);
+  font-size: var(--uw-text-sm);
+}
+.uw-hooks-body {
+  margin: 0;
+  padding: var(--uw-space-2) var(--uw-space-4) var(--uw-space-3);
+  list-style: disc;
+  color: var(--uw-text-secondary);
+  font-size: var(--uw-text-sm);
+  word-break: break-all;
+}
+.uw-hook-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--uw-space-3);
+}
+.uw-hook-form-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--uw-space-2);
+  font-size: var(--uw-text-sm);
+  color: var(--uw-text-secondary);
+}
+.uw-hook-form-inline {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+.uw-hook-form-error {
+  color: var(--uw-status-error-text);
+  font-size: var(--uw-text-sm);
+}

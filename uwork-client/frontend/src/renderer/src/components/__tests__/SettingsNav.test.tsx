@@ -46,7 +46,7 @@ describe("SettingsNav", () => {
     expect(settingsSections.find((section) => section.id === "personal-preference")?.description)
       .toBe("设置所有对话默认遵循的回答风格与个人背景");
     expect(settingsSections.find((section) => section.id === "hooks")?.description)
-      .toBe("查看已安装插件的 hooks 配置与启停状态");
+      .toBe("查看与管理用户级与插件的钩子");
   });
 
   it("返回按钮调用 onBack", async () => {

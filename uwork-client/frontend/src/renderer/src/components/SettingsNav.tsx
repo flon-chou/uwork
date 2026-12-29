@@ -45,7 +45,7 @@ export const settingsSections: readonly SettingsSectionMeta[] = [
   { id: "notifications", label: "通知", icon: "bell", group: "设置", description: "通知类型、免打扰时段与测试通知" },
   { id: "models", label: "模型", icon: "robot", group: "功能", description: "自定义模型" },
   { id: "capabilities", label: "我的能力", icon: "appstore", group: "功能", description: "管理本机已安装的插件、技能与连接器" },
-  { id: "hooks", label: "Hooks", title: "Hooks", icon: "hooks", group: "功能", description: "查看已安装插件的 hooks 配置与启停状态" },
+  { id: "hooks", label: "Hooks", title: "Hooks", icon: "hooks", group: "功能", description: "查看与管理用户级与插件的钩子" },
   { id: "experts", label: "专家", icon: "team", group: "功能", description: "管理本机已安装的专家" },
   { id: "personal-preference", label: "个人偏好", icon: "user", group: "功能", description: "设置所有对话默认遵循的回答风格与个人背景" },
   { id: "memory", label: "记忆", icon: "database", group: "功能", description: "查看、编辑、新建、整理与清空长期记忆" },

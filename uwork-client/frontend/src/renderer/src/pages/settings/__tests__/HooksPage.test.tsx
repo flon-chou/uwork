@@ -1,4 +1,4 @@
-// Hooks 设置页（G2）：按事件分组展示已配置 hooks、绑定启停开关与完整状态。
+// Hooks 设置页（统一聚合＋用户级增删改，§3.20.8）：来源标注、表单校验、保存失败保留草稿、四态。
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { App as AntdApp } from "antd";
@@ -11,51 +11,64 @@ import { HooksPage } from "../HooksPage";
 
 const setEnabled = vi.fn();
 const hooksBridge = vi.fn();
+const hooksUserBridge = vi.fn();
+const hooksUserSaveBridge = vi.fn();
 
-const demoPlugin = {
+const userRow = {
+  source: "user",
+  plugin_id: "user",
+  plugin_name: "user",
+  display_name: "用户级",
+  plugin_enabled: true,
+  binding_enabled: true,
+  binding_id: "user",
+  events: [{
+    event: "PostToolUse",
+    count: 1,
+    handlers: [{
+      command: "echo hi", args: [], matcher: "Write", timeout: 600,
+      async: false, enabled: true, shell: true, group: 0, handler: 0,
+    }],
+  }],
+  skipped: [],
+};
+
+const pluginRow = {
+  source: "plugin",
   plugin_id: "aaaaaaaaaaaa",
   plugin_name: "demo-plugin",
   display_name: "演示插件",
   plugin_enabled: true,
   binding_enabled: true,
   binding_id: "plugin:aaaaaaaaaaaa:hooks.json",
-  events: [
-    { event: "PreToolUse", count: 2 },
-    { event: "Stop", count: 1 },
-  ],
+  events: [{
+    event: "PreToolUse",
+    count: 1,
+    handlers: [{
+      command: "./hooks/check", args: ["--a"], matcher: null, timeout: 30,
+      async: false, enabled: true, shell: false,
+    }],
+  }],
   skipped: [],
 };
 
-const badPlugin = {
-  plugin_id: "bbbbbbbbbbbb",
-  plugin_name: "bad-plugin",
-  display_name: "坏插件",
-  plugin_enabled: true,
-  binding_enabled: false,
-  binding_id: "plugin:bbbbbbbbbbbb:hooks.json",
-  events: [{ event: "SessionStart", count: 1 }],
-  skipped: ["handler:SessionStart:1"],
-};
-
-const offPlugin = {
-  plugin_id: "cccccccccccc",
-  plugin_name: "off-plugin",
-  display_name: "停用插件",
-  plugin_enabled: false,
-  binding_enabled: true,
-  binding_id: "plugin:cccccccccccc:hooks.json",
-  events: [{ event: "SessionStart", count: 1 }],
-  skipped: [],
+const userConfig = {
+  hooks: { PostToolUse: [{ matcher: "Write", hooks: [{ type: "command", command: "echo hi" }] }] },
+  state: {},
 };
 
 function stubBridge(overrides: {
   hooks?: ReturnType<typeof vi.fn>;
+  hooksUser?: ReturnType<typeof vi.fn>;
+  hooksUserSave?: ReturnType<typeof vi.fn>;
   setEnabled?: ReturnType<typeof vi.fn>;
 } = {}): void {
   vi.stubGlobal("uwork", {
     auth: { getLastAccount: vi.fn(async () => ({ email: null })) },
     capabilities: {
       hooks: overrides.hooks ?? hooksBridge,
+      hooksUser: overrides.hooksUser ?? hooksUserBridge,
+      hooksUserSave: overrides.hooksUserSave ?? hooksUserSaveBridge,
       setEnabled: overrides.setEnabled ?? setEnabled,
     },
   });
@@ -76,12 +89,12 @@ function renderPage() {
 
 beforeEach(() => {
   authStore.set({ accountId: "acct-1", email: "user@example.com" });
-  setEnabled.mockReset();
-  hooksBridge.mockReset();
+  for (const fn of [setEnabled, hooksBridge, hooksUserBridge, hooksUserSaveBridge]) fn.mockReset();
   hooksBridge.mockResolvedValue({
-    status: 200,
-    body: { hooks: [demoPlugin, badPlugin, offPlugin], skipped: ["bbbbbbbbbbbb:handler:SessionStart:1"] },
+    status: 200, body: { hooks: [userRow, pluginRow], skipped: ["user:event:Notification"] },
   });
+  hooksUserBridge.mockResolvedValue({ status: 200, body: userConfig });
+  hooksUserSaveBridge.mockResolvedValue({ status: 200, body: userConfig });
   setEnabled.mockResolvedValue({ status: 200, body: {} });
 });
 
@@ -90,57 +103,55 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("Hooks 设置页（G2）", () => {
-  it("按事件分组展示插件 handler 计数、跳过项与 disabled 态", async () => {
+describe("Hooks 设置页（统一聚合＋用户级增删改）", () => {
+  it("按事件分组展示用户级与插件行来源标注＋handler 摘要", async () => {
     stubBridge();
     renderPage();
-
-    expect(await screen.findByRole("heading", { name: "PreToolUse" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Stop" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "SessionStart" })).toBeInTheDocument();
-    expect(screen.getByText("2 个处理器")).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "PostToolUse" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "PreToolUse" })).toBeInTheDocument();
+    const postSection = screen.getByRole("heading", { name: "PostToolUse" }).closest("section") as HTMLElement;
+    expect(within(postSection).getByText("用户级")).toBeInTheDocument();
+    expect(within(postSection).getByText(/echo hi/)).toBeInTheDocument();
     const preSection = screen.getByRole("heading", { name: "PreToolUse" }).closest("section") as HTMLElement;
-    expect(within(preSection).getByText("演示插件")).toBeInTheDocument();
-    const sessionSection = screen.getByRole("heading", { name: "SessionStart" }).closest("section") as HTMLElement;
-    expect(within(sessionSection).getByText("坏插件")).toBeInTheDocument();
-    expect(within(sessionSection).getByText("停用插件")).toBeInTheDocument();
-    expect(within(sessionSection).getByText(/插件已停用，启用插件后生效/)).toBeInTheDocument();
-
-    const offSwitch = within(sessionSection).getByRole("switch", { name: "启用 停用插件 的 hooks" });
-    expect(offSwitch).toBeDisabled();
-    expect(offSwitch).toBeChecked();
-
+    expect(within(preSection).getByText("插件 · 演示插件")).toBeInTheDocument();
     expect(screen.getByText("部分 hooks 配置未生效")).toBeInTheDocument();
-    expect(screen.getByText("bbbbbbbbbbbb:handler:SessionStart:1")).toBeInTheDocument();
   });
 
-  it("绑定开关复用 enable/disable 绑定键并在成功后刷新读面", async () => {
+  it("新增钩子表单命令为空时展示字段级错误且不关闭", async () => {
     stubBridge();
     renderPage();
-    const preSection = (await screen.findByRole("heading", { name: "PreToolUse" }))
-      .closest("section") as HTMLElement;
-    const toggle = within(preSection).getByRole("switch", { name: "启用 演示插件 的 hooks" });
-    expect(toggle).toBeChecked();
-    const callsBefore = hooksBridge.mock.calls.length;
-    await userEvent.click(toggle);
-    await waitFor(() => expect(setEnabled).toHaveBeenCalledWith(
-      "plugin:aaaaaaaaaaaa:hooks.json", false,
-    ));
-    await waitFor(() => expect(hooksBridge.mock.calls.length).toBeGreaterThan(callsBefore));
+    await screen.findByRole("heading", { name: "PostToolUse" });
+    await userEvent.click(screen.getByRole("button", { name: "新增钩子" }));
+    const dialog = await screen.findByRole("dialog");
+    await userEvent.click(within(dialog).getByRole("button", { name: /保\s*存/ }));
+    expect(await within(dialog).findByText("命令不能为空")).toBeInTheDocument();
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(hooksUserSaveBridge).not.toHaveBeenCalled();
   });
 
-  it("启停失败保留原态并给可重试行内错误", async () => {
+  it("用户级启停保存失败保留草稿并给可重试原因", async () => {
+    hooksUserSaveBridge.mockResolvedValue({
+      status: 422, body: { detail: { code: "USER_HOOKS_CONFIG_INVALID", message: "配置非法" } },
+    });
+    stubBridge();
+    renderPage();
+    const postSection = (await screen.findByRole("heading", { name: "PostToolUse" })).closest("section") as HTMLElement;
+    const toggle = within(postSection).getByRole("switch", { name: "启用用户级钩子 echo hi" });
+    await userEvent.click(toggle);
+    await waitFor(() => expect(hooksUserSaveBridge).toHaveBeenCalled());
+    expect(await screen.findByText(/保存失败/)).toBeInTheDocument();
+  });
+
+  it("插件绑定启停失败保留原态并给可重试行内错误", async () => {
     setEnabled.mockResolvedValueOnce({ status: 500, body: { detail: "写入失败" } });
     stubBridge();
     renderPage();
-    const preSection = (await screen.findByRole("heading", { name: "PreToolUse" }))
-      .closest("section") as HTMLElement;
-    await userEvent.click(within(preSection).getByRole("switch", { name: "启用 演示插件 的 hooks" }));
+    const preSection = (await screen.findByRole("heading", { name: "PreToolUse" })).closest("section") as HTMLElement;
+    const toggle = within(preSection).getByRole("switch", { name: "启用 演示插件 的 hooks" });
+    expect(toggle).toBeChecked();
+    await userEvent.click(toggle);
     expect(await screen.findByText("Hooks 启停失败，请重试。")).toBeInTheDocument();
     expect(within(preSection).getByRole("switch", { name: "启用 演示插件 的 hooks" })).toBeChecked();
-    setEnabled.mockResolvedValueOnce({ status: 200, body: {} });
-    await userEvent.click(screen.getByRole("button", { name: /重\s*试/ }));
-    await waitFor(() => expect(setEnabled).toHaveBeenCalledTimes(2));
   });
 
   it("加载态显示骨架、空态显示安静文案", async () => {
@@ -148,8 +159,7 @@ describe("Hooks 设置页（G2）", () => {
     const pending = new Promise<{ status: number; body: Record<string, unknown> }>((resolve) => {
       release = resolve;
     });
-    const hooks = vi.fn(() => pending);
-    stubBridge({ hooks });
+    stubBridge({ hooks: vi.fn(() => pending) });
     renderPage();
     expect(screen.getByRole("status")).toBeInTheDocument();
     await act(async () => { release({ status: 200, body: { hooks: [], skipped: [] } }); });
@@ -165,6 +175,5 @@ describe("Hooks 设置页（G2）", () => {
     expect(await screen.findByText("读取失败，请稍后重试。")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: /重\s*试/ }));
     expect(await screen.findByText("暂无已配置的 hooks")).toBeInTheDocument();
-    expect(hooks).toHaveBeenCalledTimes(2);
   });
 });

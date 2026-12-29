@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import sys
 from pathlib import Path
@@ -17,6 +18,7 @@ from uwork_kernel.sandbox.config import (
     build_child_env,
     detect_capability,
 )
+from uwork_kernel.sandbox.seatbelt import compile_seatbelt_profile
 
 
 def test_for_execution_root_mounts_network_and_deny_patterns(tmp_path: Path) -> None:
@@ -101,3 +103,58 @@ def test_detect_capability_matrix(monkeypatch: pytest.MonkeyPatch) -> None:
     unsupported = SandboxCapability(False, SandboxMode.UNAVAILABLE, "unsupported_platform")
     assert unsupported.supported is False
     assert os.path.isabs("/usr")
+
+
+def test_cli_sandbox_allow_is_exact_for_registered_bin_and_managed_bin(
+    tmp_path: Path,
+) -> None:
+    data_root = tmp_path / "data"
+    managed = data_root / "managed-bin"
+    managed.mkdir(parents=True)
+    bin_path = (
+        data_root / "capabilities" / "plugins" / "pluginbbbb22"
+        / "com.uwork" / "cli" / "bin" / "demo-cli"
+    )
+    bin_path.parent.mkdir(parents=True)
+    bin_path.write_text("#!/bin/sh\necho ok\n", encoding="utf-8")
+    sibling = bin_path.parent / "sibling.txt"
+    sibling.write_text("sibling", encoding="utf-8")
+    unregistered = (
+        data_root / "capabilities" / "plugins" / "plugincccc333" / "secret.txt"
+    )
+    unregistered.parent.mkdir(parents=True)
+    unregistered.write_text("unregistered", encoding="utf-8")
+    (managed / "registry.json").write_text(json.dumps({
+        "version": 1,
+        "entries": [{"name": "demo-cli", "bin_path": str(bin_path.resolve())}],
+    }), encoding="utf-8")
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    cfg = SandboxConfig.for_execution_root(
+        workspace, data_root=data_root, mode=SandboxMode.SEATBELT)
+    bin_real = str(bin_path.resolve())
+    managed_real = str(managed.resolve())
+    assert managed_real in cfg.cli_allow.read_subpaths
+    assert bin_real in cfg.cli_allow.read_literals
+    assert str(sibling.resolve()) not in cfg.cli_allow.read_literals
+    assert str(unregistered.resolve()) not in cfg.cli_allow.read_literals
+    assert not any(
+        "capabilities" in path and path != bin_real
+        for path in cfg.cli_allow.read_literals)
+    profile = compile_seatbelt_profile(cfg)
+    allow_bin = f'(allow file-read* (literal "{bin_real}"))'
+    assert allow_bin in profile
+    # 敏感路径 deny（静态清单）在受控例外之后仍生效
+    assert profile.rindex(allow_bin) < profile.rindex("(deny file-read* (regex")
+    assert ".ssh" in profile
+
+
+def test_cli_sandbox_allow_empty_without_registered_cli(tmp_path: Path) -> None:
+    data_root = tmp_path / "data"
+    data_root.mkdir()
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    cfg = SandboxConfig.for_execution_root(
+        workspace, data_root=data_root, mode=SandboxMode.SEATBELT)
+    assert cfg.cli_allow.read_subpaths == ()
+    assert cfg.cli_allow.read_literals == ()

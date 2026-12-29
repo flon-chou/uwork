@@ -42,6 +42,14 @@ def _glob_to_regex(pattern: str) -> str:
     return "^" + "".join(parts) + "$"
 
 
+def _sanitize_allow_path(path: str) -> str:
+    """例外路径保留符号链接访问名（uv Python 别名不能被 realpath 合并掉）。"""
+    lexical = os.path.abspath(os.path.expanduser(path))
+    if "\n" in lexical or "\r" in lexical:
+        raise ValueError("seatbelt 路径不得含换行")
+    return lexical.replace("\\", "\\\\").replace('"', '\\"')
+
+
 def _sanitize_regex(regex: str) -> str:
     if "\n" in regex or "\r" in regex:
         raise ValueError("seatbelt 正则不得含换行")
@@ -76,10 +84,26 @@ def compile_seatbelt_profile(config: SandboxConfig) -> str:
             lines.append(f'(allow file-write* (subpath "{_sanitize_path(mount.path)}"))')
     for literal in DEVICE_WRITE_LITERALS:
         lines.append(f'(allow file-write* (literal "{literal}"))')
-    for pattern in config.denied_patterns:
+    data_denied = config.data_deny_patterns
+    sensitive_denied = config.sensitive_deny_patterns
+    if not data_denied and not sensitive_denied:
+        data_denied = config.denied_patterns
+    for pattern in data_denied:
         regex = _sanitize_regex(_glob_to_regex(pattern))
         lines.append(f'(deny file-read* (regex "{regex}"))')
         lines.append(f'(deny file-write* (regex "{regex}"))')
+    # CLI 基础设施受控只读例外（后写覆盖数据根 deny；静态敏感路径 deny 再后写保持生效）
+    for path in config.cli_allow.read_subpaths:
+        lines.append(f'(allow file-read* (subpath "{_sanitize_allow_path(path)}"))')
+    for path in config.cli_allow.read_literals:
+        lines.append(f'(allow file-read* (literal "{_sanitize_allow_path(path)}"))')
+    for pattern in sensitive_denied:
+        regex = _sanitize_regex(_glob_to_regex(pattern))
+        lines.append(f'(deny file-read* (regex "{regex}"))')
+        lines.append(f'(deny file-write* (regex "{regex}"))')
+    # 启动器运行时必需且非秘密的精确文件（httpx 公共 CA 束），只放行该精确路径
+    for path in config.cli_allow.override_literals:
+        lines.append(f'(allow file-read* (literal "{_sanitize_allow_path(path)}"))')
     return "\n".join(lines)
 
 

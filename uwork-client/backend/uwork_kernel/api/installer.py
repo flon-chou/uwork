@@ -30,6 +30,7 @@ from pydantic import BaseModel
 from uwork_kernel.capability.assembly import RuntimeAssembly
 from uwork_kernel.capability.installed import (
     CAPABILITY_REFERENCE_UNAVAILABLE,
+    builtin_skill_rows,
     installed_detail_view,
     list_installed_view,
 )
@@ -217,7 +218,7 @@ def build_installer_router(
 
     @router.get("/v1/capabilities")
     def list_capabilities(scope: str = "device") -> dict[str, object]:
-        rows = list_installed_view(_installer(scope))
+        rows = [*list_installed_view(_installer(scope)), *builtin_skill_rows()]
         for row in rows:
             # 无状态表（无账号上下文）＝未初始化＝已安装即启用（§3.11.1）
             cid = str(row["capability_id"])

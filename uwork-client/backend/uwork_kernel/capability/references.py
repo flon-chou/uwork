@@ -11,8 +11,12 @@ from pathlib import Path
 from typing import Any
 
 from uwork_kernel.capability.assembly import AssemblyInput
-from uwork_kernel.capability.builtin_skills import BuiltinSkillSource, builtin_skill_sources
-from uwork_kernel.capability.installed import list_installed_view
+from uwork_kernel.capability.builtin_skills import (
+    BuiltinSkillSource,
+    builtin_content_digest,
+    builtin_skill_sources,
+)
+from uwork_kernel.capability.installed import list_installed_view, skill_meta
 from uwork_kernel.capability.org import (
     OrgFetch,
     builtin_skill_denied_reason,
@@ -126,12 +130,15 @@ class ReferenceDirectory:
         ]
 
     def resolve(self, policy: dict[str, Any], *,
-                space_id: str | None = None) -> dict[str, InstalledReference]:
+                space_id: str | None = None,
+                builtin_sources: list[BuiltinSkillSource] | None = None,
+                ) -> dict[str, InstalledReference]:
         self.disabled = self.assembly.state.disabled_ids()
         self.policy_excluded = set()
         org_space = self.assembly.org_space_owner(space_id)
+        sources = builtin_skill_sources() if builtin_sources is None else builtin_sources
         if org_space is not None:
-            for source in builtin_skill_sources():
+            for source in sources:
                 if builtin_skill_denied_reason(
                     policy, capability_id=source.capability_id, org_id=org_space[1]
                 ) is not None:
@@ -221,6 +228,33 @@ class ReferenceDirectory:
             found[cid] = InstalledReference(
                 cid, kind, directory, view, digest,
                 archive_sha256=str(row.get("archive_sha256") or ""),
+            )
+        # 内置技能并入有效集（§3.12.4 G1 单源）：无安装行，套本机启停与组织批准门
+        for source in self.builtin_skills(policy, space_id=space_id, sources=sources):
+            cid = source.capability_id
+            if cid in found or cid in self.disabled:
+                continue
+            directory = source.directory
+            try:
+                data = (directory / "SKILL.md").read_bytes()
+                content_digest = builtin_content_digest(directory)
+                name, summary = skill_meta(directory)
+            except OSError:
+                continue  # 内置资产缺失/不可读：不作为候选（读路径不失败）
+            view = {
+                "capability_id": cid,
+                "kind": "skill",
+                "display_name": name or source.name,
+                "summary": summary,
+                "icon_key": "",
+                "version": content_digest[:12],
+                "origin": source.origin,
+                "publisher": "",
+                "selectable": True,
+            }
+            found[cid] = InstalledReference(
+                cid, "skill", directory, view, hashlib.sha256(data).hexdigest(),
+                archive_sha256=content_digest,
             )
         for item in found.values():
             if item.kind != "plugin":

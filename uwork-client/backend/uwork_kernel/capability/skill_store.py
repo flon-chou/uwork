@@ -19,10 +19,7 @@ from typing import Any
 
 from agentscope.skill import LocalSkillLoader, Skill
 
-from uwork_kernel.capability.builtin_skills import (
-    builtin_content_digest,
-    builtin_skill_sources,
-)
+from uwork_kernel.capability.builtin_skills import builtin_skill_sources
 from uwork_kernel.capability.references import ReferenceDirectory
 
 LOGGER = logging.getLogger("uwork_kernel.capability.skill_store")
@@ -70,7 +67,10 @@ class SkillStore:
         policy: dict[str, Any] = {}
         if installed or org_space is not None:
             policy = await self._directory.load_policy()
-        refs = self._directory.resolve(policy, space_id=space_id) if installed else {}
+        refs = self._directory.resolve(
+            policy, space_id=space_id,
+            builtin_sources=builtin_skill_sources(self._builtin_root),
+        )
         wanted: dict[str, _MaterialSource] = {
             cid: _MaterialSource(
                 ref.directory, ref.archive_sha256,
@@ -79,13 +79,6 @@ class SkillStore:
             for cid, ref in refs.items()
             if ref.kind == "skill" and ref.view["selectable"]
         }
-        # 内置技能并入有效集（§3.12.4）：组织空间由引用目录按组织批准置灰过滤
-        for source in self._directory.builtin_skills(
-            policy, space_id=space_id,
-            sources=builtin_skill_sources(self._builtin_root),
-        ):
-            wanted.setdefault(source.capability_id, _MaterialSource(
-                source.directory, builtin_content_digest(source.directory), source.origin))
         async with self._lock:
             paths = await asyncio.to_thread(self._reconcile, wanted)
             loaded: list[list[Skill]] = list(await asyncio.gather(

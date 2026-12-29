@@ -432,7 +432,8 @@ def test_installer_endpoints(data_root: Path, tmp_path: Path) -> None:
     client = TestClient(app)
 
     listed = client.get("/v1/capabilities")
-    assert listed.status_code == 200 and listed.json()["capabilities"] == []
+    assert listed.status_code == 200
+    assert [c for c in listed.json()["capabilities"] if c["origin"] != "builtin"] == []
 
     resp = client.post(
         "/v1/capabilities/install",
@@ -449,7 +450,8 @@ def test_installer_endpoints(data_root: Path, tmp_path: Path) -> None:
     assert body["version"] == "1.0.0" and body["status"] == "installed"
 
     listed = client.get("/v1/capabilities")
-    assert [c["capability_id"] for c in listed.json()["capabilities"]] == [CID]
+    assert [c["capability_id"] for c in listed.json()["capabilities"]
+            if c["origin"] != "builtin"] == [CID]
 
     ops = client.get("/v1/capabilities/operations")
     assert ops.status_code == 200
@@ -466,4 +468,5 @@ def test_installer_endpoints(data_root: Path, tmp_path: Path) -> None:
 
     un = client.post(f"/v1/capabilities/{CID}/uninstall")
     assert un.status_code == 200
-    assert client.get("/v1/capabilities").json()["capabilities"] == []
+    assert [c for c in client.get("/v1/capabilities").json()["capabilities"]
+            if c["origin"] != "builtin"] == []

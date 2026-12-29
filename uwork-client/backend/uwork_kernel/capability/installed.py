@@ -20,6 +20,10 @@ import re
 import sqlite3
 from pathlib import Path
 
+from uwork_kernel.capability.builtin_skills import (
+    builtin_content_digest,
+    builtin_skill_sources,
+)
 from uwork_kernel.capability.plugin_manifest import (
     EXTRACTED_KINDS,
     PluginManifestError,
@@ -84,6 +88,15 @@ def _skill_frontmatter_field(head: str, field: str) -> str:
 def skill_description(directory: Path) -> str:
     """读 SKILL.md frontmatter 的 description（旧制品摘要回退；解析失败返回空串）。"""
     return _skill_frontmatter_field(_read_head(directory, KIND_ENTRY_FILES["skill"]), "description")
+
+
+def skill_meta(directory: Path) -> tuple[str, str]:
+    """技能 frontmatter 的声明名与摘要（缺失/解析失败返回空串）。"""
+    head = _read_head(directory, KIND_ENTRY_FILES["skill"])
+    return (
+        _skill_frontmatter_field(head, "name"),
+        _skill_frontmatter_field(head, "description"),
+    )
 
 
 def _entry_json_name(directory: Path, filename: str) -> str:
@@ -282,3 +295,31 @@ def list_installed_view(installer: CapabilityInstaller) -> list[dict[str, object
         }
         for r in rows
     ]
+
+
+def builtin_skill_rows() -> list[dict[str, object]]:
+    """内置技能只读读面行（§3.12.4/§3.20.2 G1）：单源枚举，不写安装记录、不占固定目录。"""
+    rows: list[dict[str, object]] = []
+    for source in builtin_skill_sources():
+        try:
+            digest = builtin_content_digest(source.directory)
+            name, summary = skill_meta(source.directory)
+        except OSError:
+            continue
+        display_name = name or source.name
+        rows.append({
+            "capability_id": source.capability_id,
+            "kind": "skill",
+            "version": digest[:12],
+            "origin": source.origin,
+            "status": "installed",
+            "archive_sha256": digest,
+            "installed_at": "",
+            "directory": "",
+            "conflict": None,
+            "references": [],
+            "display_name": display_name,
+            "name": display_name,
+            "summary": summary,
+        })
+    return rows

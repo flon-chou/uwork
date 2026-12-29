@@ -1,7 +1,8 @@
 """hooks 子进程执行契约与结果合并（§3.20.8）。
 
 每次调用新进程、cwd 插件根、stdin 单 JSON 后关闭、stdout 空或单对象（{} 非法）、
-非零/超时/超限即失败且不产出结果；PLUGIN_ROOT/PLUGIN_DATA 经白名单环境注入。
+非零/超时/超限即失败且不产出结果；环境继承父进程并 scrub 内核凭证键，HOME/TMPDIR
+指向数据位，PLUGIN_ROOT/PLUGIN_DATA 注入。
 """
 
 from __future__ import annotations
@@ -19,7 +20,6 @@ from agentscope.tool import ExecResult
 from uwork_kernel.capability.hooks_manifest import (
     HOOK_HANDLER_FAILED,
     HOOKS_REQUEST_DENIED,
-    HOOKS_UNAVAILABLE,
     Handler,
     HooksManifestError,
     expand_placeholders,
@@ -27,10 +27,11 @@ from uwork_kernel.capability.hooks_manifest import (
 )
 from uwork_kernel.capability.hooks_matcher import Matcher
 from uwork_kernel.platform.errors import CodeMessageError
+from uwork_kernel.sandbox.base import run_process
 
 HOOK_TIMEOUT_SECONDS = 30.0
 MAX_HOOK_OUTPUT_BYTES = 1024 * 1024
-_BASE_ENV_KEYS = ("PATH", "LANG", "LC_ALL", "TZ")
+_SCRUB_ENV_KEYS = frozenset({"UWORK_GATEWAY_TOKEN", "UWORK_KERNEL_SECRET"})
 _ENV_OUTPUT_KEYS = {
     "SessionStart": frozenset({"additional_context"}),
     "PostToolUse": frozenset({"additional_context"}),
@@ -42,10 +43,6 @@ class HooksDeniedError(CodeMessageError):
 
     def __init__(self, message: str) -> None:
         super().__init__(HOOKS_REQUEST_DENIED, message)
-
-
-class HookSandboxUnavailable(RuntimeError):
-    """沙箱后端不可用（fail-closed → HOOKS_UNAVAILABLE 披露）。"""
 
 
 @dataclass(frozen=True)
@@ -91,7 +88,6 @@ class HookAggregate:
     reasons: tuple[str, ...] = ()
     contexts: tuple[str, ...] = ()
     failed: bool = False
-    unavailable: bool = False
     details: tuple[str, ...] = ()
 
 
@@ -100,13 +96,8 @@ def hook_env(
     plugin_data: str,
     var_names: tuple[str, str] = ("PLUGIN_ROOT", "PLUGIN_DATA"),
 ) -> dict[str, str]:
-    """白名单环境：仅基础运行变量＋根/数据变量，HOME/TMPDIR 指向数据位。"""
-    env: dict[str, str] = {}
-    for key in _BASE_ENV_KEYS:
-        value = os.environ.get(key)
-        if value:
-            env[key] = value
-    env.setdefault("PATH", "/usr/bin:/bin")
+    # 继承父环境使 hook 可用用户工具链；scrub 内核凭证防泄漏（ADR-047）
+    env = {k: v for k, v in os.environ.items() if k not in _SCRUB_ENV_KEYS}
     env["HOME"] = plugin_data
     env["TMPDIR"] = plugin_data
     env[var_names[0]] = plugin_root
@@ -121,25 +112,16 @@ def _shell_argv(command: str) -> list[str]:
     return ["sh", "-c", command]
 
 
-async def _sandbox_runner(invocation: HookInvocation) -> ExecResult:
-    """默认执行器：挂官方 BackendBase 沙箱接缝（沙箱不可用即 fail-closed）。"""
-    from uwork_kernel.sandbox.backend import SandboxedBackend
-    from uwork_kernel.sandbox.config import SandboxConfig, SandboxUnavailableError
-
-    try:
-        config = SandboxConfig.for_plugin(
-            invocation.plugin_root,
-            invocation.plugin_data,
-            stdin_data=invocation.stdin,
-            env=invocation.env,
-            var_names=invocation.var_names,
-        )
-        backend = SandboxedBackend(config)
-        return await backend.exec_shell(
-            list(invocation.argv), cwd=invocation.cwd, timeout=invocation.timeout
-        )
-    except (SandboxUnavailableError, ValueError, OSError) as exc:
-        raise HookSandboxUnavailable(str(exc)) from exc
+async def _plain_runner(invocation: HookInvocation) -> ExecResult:
+    # hook 为授权扩展代码，复用进程原语但不套 OS 沙箱（ADR-047，可联网）
+    result = await run_process(
+        list(invocation.argv),
+        cwd=invocation.cwd,
+        env=invocation.env,
+        stdin_data=invocation.stdin,
+        timeout=invocation.timeout,
+    )
+    return ExecResult(exit_code=result.exit_code, stdout=result.stdout, stderr=result.stderr)
 
 
 async def run_hook(
@@ -178,11 +160,9 @@ async def run_hook(
         plugin_data=data,
         var_names=var_names,
     )
-    execute = runner or _sandbox_runner
+    execute = runner or _plain_runner
     try:
         result = await execute(invocation)
-    except HookSandboxUnavailable:
-        return HookResult(False, code=HOOKS_UNAVAILABLE, detail="sandbox_unavailable")
     except OSError:
         return HookResult(False, code=HOOK_HANDLER_FAILED, detail="spawn_failed")
     if result.exit_code == -1 and result.stderr.strip() == b"timed out":
@@ -283,7 +263,6 @@ def merge_hook_results(event: str, results: Sequence[HookResult]) -> HookAggrega
         elif event == "Stop" and decision.get("decision") == "continue":
             reasons.append(str(decision["reason"]))
     failed = any(not result.ok for result in results)
-    unavailable = any(result.code == HOOKS_UNAVAILABLE for result in results)
     details = tuple(result.detail for result in results if not result.ok)
     if event == "PreToolUse":
         decision_name = "deny" if reasons else "allow" if allows else None
@@ -300,6 +279,5 @@ def merge_hook_results(event: str, results: Sequence[HookResult]) -> HookAggrega
         reasons=tuple(reasons),
         contexts=tuple(contexts),
         failed=failed,
-        unavailable=unavailable,
         details=details,
     )

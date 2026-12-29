@@ -94,7 +94,7 @@ class ProductHooks:
         return [] if aggregate is None else list(aggregate.contexts)
 
     async def user_prompt_submit(self, session_id: str, prompt: str) -> list[str]:
-        """每次外部用户提交前运行；成功 deny 或 fail-closed 失败拒整请求。"""
+        """每次外部用户提交前运行；成功 deny 拒整请求，handler 失败放行（ADR-047）。"""
         aggregate = await self._dispatch(
             "UserPromptSubmit", session_id, {"prompt": prompt}
         )
@@ -103,10 +103,6 @@ class ProductHooks:
         if aggregate.decision == "deny":
             reason = "；".join(aggregate.reasons) or "hooks 拒绝本次请求"
             raise HooksDeniedError(reason)
-        if aggregate.failed:
-            if aggregate.unavailable:
-                raise HooksDeniedError("本平台 hooks 不可用（沙箱不可用），已拒绝本次请求")
-            raise HooksDeniedError("hooks 执行失败，已按 fail-closed 拒绝本次请求")
         return list(aggregate.contexts)
 
 

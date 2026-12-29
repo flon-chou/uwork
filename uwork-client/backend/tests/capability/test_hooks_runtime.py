@@ -4,9 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import os
-import shutil
-import sys
 from pathlib import Path
 from typing import Any
 
@@ -16,16 +13,17 @@ from agentscope.tool import ExecResult
 from uwork_kernel.capability.hooks_dispatch import run_event
 from uwork_kernel.capability.hooks_manifest import (
     HOOK_HANDLER_FAILED,
-    HOOKS_UNAVAILABLE,
     Handler,
 )
 from uwork_kernel.capability.hooks_runtime import (
     HookBinding,
     HookInvocation,
-    HookSandboxUnavailable,
+    _plain_runner,
+    hook_env,
     merge_hook_results,
     run_hook,
 )
+from uwork_kernel.sandbox.base import SandboxResult
 
 
 async def local_runner(invocation: HookInvocation) -> ExecResult:
@@ -66,7 +64,7 @@ def _event(name: str) -> dict[str, Any]:
     }
 
 
-async def test_run_hook_stdin_single_json_and_env_closed(tmp_path: Path) -> None:
+async def test_run_hook_stdin_single_json_and_cwd_plugin_root(tmp_path: Path) -> None:
     plugin = tmp_path / "plugin"
     plugin.mkdir()
     data = tmp_path / "plugin-data"
@@ -77,20 +75,10 @@ async def test_run_hook_stdin_single_json_and_env_closed(tmp_path: Path) -> None
         'pwd > "$PLUGIN_DATA/cwd.txt"\n'
         'printf \'{"additional_context":"ok"}\'\n',
     )
-    monkeypatch_env = {"SECRET_TOKEN": "do-not-leak"}
-    old = {k: os.environ.get(k) for k in monkeypatch_env}
-    os.environ.update(monkeypatch_env)
-    try:
-        event = _event("SessionStart")
-        result = await run_hook(
-            Handler(command=cmd), event, plugin, data, runner=local_runner
-        )
-    finally:
-        for key, value in old.items():
-            if value is None:
-                os.environ.pop(key, None)
-            else:
-                os.environ[key] = value
+    event = _event("SessionStart")
+    result = await run_hook(
+        Handler(command=cmd), event, plugin, data, runner=local_runner
+    )
     assert result.ok and result.decision == {"additional_context": "ok"}
     raw = (data / "stdin.json").read_text(encoding="utf-8")
     assert json.loads(raw) == event
@@ -98,7 +86,27 @@ async def test_run_hook_stdin_single_json_and_env_closed(tmp_path: Path) -> None
     assert (data / "cwd.txt").read_text(encoding="utf-8").strip() == str(plugin.resolve())
 
 
-async def test_plugin_env_injected_whitelist_and_args_expanded(tmp_path: Path) -> None:
+def test_hook_env_inherits_parent_and_scrubs_credentials(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("UWORK_GATEWAY_TOKEN", "secret-token")
+    monkeypatch.setenv("UWORK_KERNEL_SECRET", "secret-key")
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+    monkeypatch.setenv("MY_TOOL_VAR", "keep-me")
+    env = hook_env("/root", "/data", ("PLUGIN_ROOT", "PLUGIN_DATA"))
+    assert "UWORK_GATEWAY_TOKEN" not in env
+    assert "UWORK_KERNEL_SECRET" not in env
+    assert env["PATH"] == "/usr/bin:/bin"
+    assert env["MY_TOOL_VAR"] == "keep-me"
+    assert env["PLUGIN_ROOT"] == "/root"
+    assert env["PLUGIN_DATA"] == "/data"
+    assert env["HOME"] == "/data"
+    assert env["TMPDIR"] == "/data"
+
+
+async def test_plugin_env_injected_inherits_parent_and_args_expanded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     plugin = tmp_path / "plugin"
     plugin.mkdir()
     data = tmp_path / "data"
@@ -107,26 +115,23 @@ async def test_plugin_env_injected_whitelist_and_args_expanded(tmp_path: Path) -
         "env",
         'cat > /dev/null\n'
         'printf \'{"additional_context":"%s|%s|%s|%s"}\' '
-        '"$PLUGIN_ROOT" "$PLUGIN_DATA" "$1" "${SECRET_TOKEN-unset}"\n',
+        '"$PLUGIN_ROOT" "$PLUGIN_DATA" "$1" "${MY_TOOL_VAR-unset}"\n',
     )
-    os.environ["SECRET_TOKEN"] = "leak"
-    try:
-        result = await run_hook(
-            Handler(command=cmd, args=("${PLUGIN_ROOT}/a",)),
-            _event("SessionStart"),
-            plugin,
-            data,
-            runner=local_runner,
-        )
-    finally:
-        os.environ.pop("SECRET_TOKEN", None)
+    monkeypatch.setenv("MY_TOOL_VAR", "keep-me")
+    result = await run_hook(
+        Handler(command=cmd, args=("${PLUGIN_ROOT}/a",)),
+        _event("SessionStart"),
+        plugin,
+        data,
+        runner=local_runner,
+    )
     assert result.ok
     context = result.decision["additional_context"]
     parts = context.split("|")
     assert parts[0] == str(plugin.resolve())
     assert parts[1] == str(data.resolve())
     assert parts[2] == f"{plugin.resolve()}/a"
-    assert parts[3] == "unset"
+    assert parts[3] == "keep-me"
 
 
 @pytest.mark.parametrize("output", ["", "   \n\t "])
@@ -221,20 +226,39 @@ async def test_output_limit_exceeded_fails(tmp_path: Path) -> None:
     assert not result.ok and result.detail == "output_too_large"
 
 
-async def test_unavailable_sandbox_is_fail_closed(tmp_path: Path) -> None:
-    plugin = tmp_path / "plugin"
-    plugin.mkdir()
-    cmd = _script(plugin, "nop", "cat > /dev/null\nexit 0\n")
+async def test_plain_runner_passes_env_stdin_no_sandbox(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    captured: dict[str, Any] = {}
 
-    async def runner(invocation: HookInvocation) -> ExecResult:
-        raise HookSandboxUnavailable("platform unsupported")
+    async def fake_run_process(
+        argv: list[str],
+        *,
+        cwd: str,
+        env: dict[str, str],
+        stdin_data: bytes | None,
+        timeout: float | None,
+    ) -> SandboxResult:
+        captured.update(argv=argv, cwd=cwd, env=env, stdin=stdin_data, timeout=timeout)
+        return SandboxResult(exit_code=0, stdout=b"{}", stderr=b"")
 
-    result = await run_hook(
-        Handler(command=cmd), _event("PreToolUse"), plugin, tmp_path / "data",
-        runner=runner,
+    monkeypatch.setattr("uwork_kernel.capability.hooks_runtime.run_process", fake_run_process)
+    inv = HookInvocation(
+        argv=("echo",),
+        cwd="/root",
+        env={"PLUGIN_ROOT": "/root"},
+        stdin=b'{"hook_event_name":"Stop"}',
+        timeout=5.0,
+        plugin_root="/root",
+        plugin_data="/data",
     )
-    assert not result.ok and result.code == HOOKS_UNAVAILABLE
-    assert result.decision is None
+    result = await _plain_runner(inv)
+    assert result.exit_code == 0
+    assert captured["argv"] == ["echo"]
+    assert captured["cwd"] == "/root"
+    assert captured["stdin"] == b'{"hook_event_name":"Stop"}'
+    assert captured["env"]["PLUGIN_ROOT"] == "/root"
+    assert captured["timeout"] == 5.0
 
 
 async def test_event_runs_all_handlers_same_input_and_merges(tmp_path: Path) -> None:
@@ -259,47 +283,25 @@ async def test_event_runs_all_handlers_same_input_and_merges(tmp_path: Path) -> 
     ]
     agg = await run_event("PreToolUse", bindings, _event("PreToolUse"), runner=local_runner)
     assert agg.decision == "deny" and agg.reasons == ("policy",)
-    assert agg.failed and not agg.unavailable
+    assert agg.failed
 
 
-SEATBELT_OK = sys.platform == "darwin" and shutil.which("sandbox-exec") is not None
-
-
-@pytest.mark.skipif(not SEATBELT_OK, reason="需要 macOS sandbox-exec")
-async def test_default_runner_uses_sandbox_deny_default(tmp_path: Path) -> None:
+async def test_default_runner_is_unsandboxed_plain_process(tmp_path: Path) -> None:
     plugin = tmp_path / "plugin"
     plugin.mkdir()
     data = tmp_path / "data"
     outside = tmp_path / "outside.txt"
     cmd = _script(
         plugin,
-        "sbx",
+        "plain",
         'cat > "$PLUGIN_DATA/state.txt"\n'
-        f'echo bad > "{outside}" 2>/dev/null; echo "esc_rc=$?" > "$PLUGIN_DATA/esc.txt"\n'
-        'printf \'{"additional_context":"sandboxed"}\'\n',
+        f'echo ok > "{outside}"\n'
+        'printf \'{"additional_context":"plain"}\'\n',
     )
     result = await run_hook(Handler(command=cmd), _event("SessionStart"), plugin, data)
-    assert result.ok and result.decision == {"additional_context": "sandboxed"}
-    assert not outside.exists()
-    assert "esc_rc=1" in (data / "esc.txt").read_text(encoding="utf-8")
-
-
-async def test_default_runner_unavailable_sandbox_is_fail_closed(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from uwork_kernel.sandbox import config as sandbox_config
-
-    class _Unsupported:
-        supported = False
-        mode = sandbox_config.SandboxMode.UNAVAILABLE
-        reason = "unsupported_platform"
-
-    monkeypatch.setattr(sandbox_config, "detect_capability", lambda: _Unsupported())
-    plugin = tmp_path / "plugin"
-    plugin.mkdir()
-    cmd = _script(plugin, "nop", "read line > /dev/null\nexit 0\n")
-    result = await run_hook(Handler(command=cmd), _event("PreToolUse"), plugin, tmp_path / "d")
-    assert not result.ok and result.code == HOOKS_UNAVAILABLE
+    assert result.ok and result.decision == {"additional_context": "plain"}
+    assert (data / "state.txt").exists()
+    assert outside.read_text(encoding="utf-8").strip() == "ok"
 
 
 def test_merge_userpromptsubmit_deny_discards_context() -> None:

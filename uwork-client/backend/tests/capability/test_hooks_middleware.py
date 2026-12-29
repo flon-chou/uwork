@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import shutil
-import sys
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -24,13 +22,12 @@ from uwork_kernel.capability.hooks_middleware import (
     HooksMiddleware,
 )
 from uwork_kernel.capability.hooks_registry import HookRegistry
+from uwork_kernel.capability.hooks_runtime import HookAggregate
 from uwork_kernel.capability.plugin_manifest import PLUGIN_SCHEMA_1_1_0
 from uwork_kernel.platform.db import init_databases
 
 PLUGIN_ID = "aaaaaaaaaaaa"
 PLUGIN_NAME = "hooks-test"
-SEATBELT_OK = sys.platform == "darwin" and shutil.which("sandbox-exec") is not None
-pytestmark = pytest.mark.skipif(not SEATBELT_OK, reason="需要 macOS sandbox-exec")
 
 DENY_SCRIPT = (
     "cat > /dev/null\n"
@@ -377,12 +374,49 @@ async def test_stop_interrupted_not_swallowed(tmp_path: Path) -> None:
     assert agent.state.blocks == []
 
 
-async def test_pretooluse_failure_fail_closed_and_disclosure(tmp_path: Path) -> None:
+async def test_pretooluse_handler_failure_continues(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     _, registry, _, _ = _setup(
         tmp_path,
         {"fail": "cat > /dev/null\nexit 3\n"},
         {"PreToolUse": [{"command": "./hooks/fail"}]},
     )
+
+    async def failed_event(*_args: Any, **_kwargs: Any) -> HookAggregate:
+        return HookAggregate(failed=True, decision=None)
+
+    monkeypatch.setattr("uwork_kernel.capability.hooks_middleware.run_event", failed_event)
+    mw = _middleware(registry, tmp_path)
+    agent = _FakeAgent()
+    call = SimpleNamespace(id="call-1", name="Bash", state=None)
+    base_decision = PermissionDecision(
+        PermissionBehavior.ASK, "ask", decision_reason="Mode: default"
+    )
+
+    async def base(**_kwargs: Any) -> PermissionDecision:
+        return base_decision
+
+    decision = await mw.on_check_permission(
+        agent, {"tool_call": call, "tool": object(), "tool_input": {}}, base
+    )
+    assert decision is base_decision
+    assert decision.behavior == PermissionBehavior.ASK
+
+
+async def test_pretooluse_explicit_deny_blocks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, registry, _, _ = _setup(
+        tmp_path,
+        {"deny": DENY_SCRIPT},
+        {"PreToolUse": [{"command": "./hooks/deny"}]},
+    )
+
+    async def denied_event(*_args: Any, **_kwargs: Any) -> HookAggregate:
+        return HookAggregate(decision="deny", reasons=("x",))
+
+    monkeypatch.setattr("uwork_kernel.capability.hooks_middleware.run_event", denied_event)
     mw = _middleware(registry, tmp_path)
     agent = _FakeAgent()
     call = SimpleNamespace(id="call-1", name="Bash", state=None)
@@ -394,26 +428,29 @@ async def test_pretooluse_failure_fail_closed_and_disclosure(tmp_path: Path) -> 
         agent, {"tool_call": call, "tool": object(), "tool_input": {}}, base
     )
     assert decision.behavior == PermissionBehavior.DENY
-    assert "fail-closed" in decision.message
+    assert "x" in decision.message
 
-    # 沙箱不可用：同一策略拒绝并显式披露「本平台 hooks 不可用」
-    from uwork_kernel.sandbox import config as sandbox_config
 
-    class _Unsupported:
-        supported = False
-        mode = sandbox_config.SandboxMode.UNAVAILABLE
-        reason = "unsupported_platform"
+async def test_pretooluse_failing_hook_script_continues(tmp_path: Path) -> None:
+    _, registry, _, _ = _setup(
+        tmp_path,
+        {"fail": "cat > /dev/null\nexit 3\n"},
+        {"PreToolUse": [{"command": "./hooks/fail"}]},
+    )
+    mw = _middleware(registry, tmp_path)
+    agent = _FakeAgent()
+    call = SimpleNamespace(id="call-1", name="Bash", state=None)
+    base_decision = PermissionDecision(
+        PermissionBehavior.ASK, "ask", decision_reason="Mode: default"
+    )
 
-    original = sandbox_config.detect_capability
-    sandbox_config.detect_capability = lambda: _Unsupported()  # type: ignore[assignment]
-    try:
-        unavailable = await mw.on_check_permission(
-            agent, {"tool_call": call, "tool": object(), "tool_input": {}}, base
-        )
-    finally:
-        sandbox_config.detect_capability = original
-    assert unavailable.behavior == PermissionBehavior.DENY
-    assert "本平台 hooks 不可用" in unavailable.message
+    async def base(**_kwargs: Any) -> PermissionDecision:
+        return base_decision
+
+    decision = await mw.on_check_permission(
+        agent, {"tool_call": call, "tool": object(), "tool_input": {}}, base
+    )
+    assert decision is base_decision
 
 
 async def test_prompt_context_injected_on_reasoning(tmp_path: Path) -> None:

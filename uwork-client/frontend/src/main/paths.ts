@@ -86,3 +86,11 @@ export function accountNotificationStateFile(accountId: string): string {
 export function accountPersonalPreferenceFile(accountId: string): string {
   return path.join(accountDir(accountId), "personal-preference.json");
 }
+
+export function accountUserHooksFile(accountId: string): string {
+  return path.join(accountDir(accountId), "hooks", "hooks.json");
+}
+
+export function accountHookDataDir(accountId: string): string {
+  return path.join(accountDir(accountId), "hook-data");
+}

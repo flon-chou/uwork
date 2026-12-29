@@ -100,3 +100,15 @@ def account_personal_preference_file(account_id: str) -> Path:
     if not _ACCOUNT_KEY_RE.match(account_id):
         raise ValueError(f"非法账号键（须 {ACCOUNT_KEY_PATTERN}）：{account_id!r}")
     return account_dir(account_id) / "personal-preference.json"
+
+
+def account_user_hooks_file(account_id: str) -> Path:
+    if not _ACCOUNT_KEY_RE.match(account_id):
+        raise ValueError(f"非法账号键（须 {ACCOUNT_KEY_PATTERN}）：{account_id!r}")
+    return account_dir(account_id) / "hooks" / "hooks.json"
+
+
+def account_hook_data_dir(account_id: str) -> Path:
+    if not _ACCOUNT_KEY_RE.match(account_id):
+        raise ValueError(f"非法账号键（须 {ACCOUNT_KEY_PATTERN}）：{account_id!r}")
+    return account_dir(account_id) / "hook-data"

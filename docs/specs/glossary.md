@@ -69,11 +69,11 @@
 | com.uwork | `com.uwork` | Agent Plugins 1.1.0 标准 §8 扩展命名空间（`extensions.com.uwork` 声明＋顶层 `com.uwork/` 目录）：承载命令（`commands/*.md`）、子代理（`agents/*.md`）、CLI（`cli/bin/`＋`cli.json`）与 `component_compat` 版本区间扩展（2026-12-28 D7） | uwork 扩展（指命名空间时） | 插件容器与设计文档 |
 | 插件命令 | `plugin_command` | 插件 `com.uwork/commands/*.md` 承载的提示级指令（frontmatter `description`/`argument-hint`/`allowed-tools`＋Markdown 正文），经 slash `/插件名:命令名` 注入用户消息，不执行代码；`allowed-tools` 当轮写入官方 `PermissionRule` 允许规则（2026-12-28 S2a） | — | 能力域与设计文档 |
 | 插件子代理 | `plugin_subagent` | 插件 `com.uwork/agents/*.md` 定义的子 Agent 模板（`type=<plugin_name>:<agent_name>`），经 `create_app` 静态注入官方 `SubAgentTemplate`；官方无 model/tools 字段不映射，运行期启停只影响下一次构建（2026-12-28 S2a） | — | 能力域与设计文档 |
-| hooks | `hooks` | 插件 `hooks.json` 定义的生命周期级命令处理器（Agent Plugins 1.1.0 五事件 `SessionStart`/`UserPromptSubmit`/`PreToolUse`/`PostToolUse`/`Stop`），每次调用新进程、cwd 插件根、stdin 单 JSON、stdout 空或单对象，失败隔离三级；仅允许在独立进程沙箱内最小权限执行（2026-12-28 S2b） | hook、钩子（指插件组件时） | 能力域与设计文档 |
+| hooks | `hooks` | 插件 `hooks.json` 定义的生命周期级命令处理器（Agent Plugins 1.1.0 五事件 `SessionStart`/`UserPromptSubmit`/`PreToolUse`/`PostToolUse`/`Stop`），每次调用新进程、cwd 插件根、stdin 单 JSON、stdout 空或单对象，失败隔离三级；以用户/插件授权信任子进程执行（可联网、继承父环境＋凭证 scrub，ADR-047 取代独立沙箱口径） | hook、钩子（指插件组件时） | 能力域与设计文档 |
 | 插件绑定组件 hooks 键 | `plugin:<plugin_id>:hooks.json` | hooks 组件在账号级启停状态表的绑定身份键（DEC-3）：插件停用同时令 hooks 不可用；实体随插件本体留在插件根，不提取（2026-12-28 S2b） | — | 能力域 |
-| hooks 沙箱 | `hooks_sandbox` | 仅用于 hooks 子进程执行的独立进程沙箱（挂官方 `BackendBase` 接缝）：deny-default 最小权限（读插件根＋PLUGIN_DATA、写仅 PLUGIN_DATA、默认禁网）、macOS seatbelt / Windows 受限令牌（平台不满足约束或不可用即 fail-closed 披露）；工具级 MCP/CLI 不属此沙箱（2026-12-28 S2b） | 进程沙箱（泛称能力执行时） | 内核与设计文档 |
+| 模型命令沙箱 | `command_sandbox` | 用于模型生成 shell 命令（Bash/PowerShell）的独立进程沙箱（挂官方 `BackendBase` 接缝）：deny-default 最小权限、macOS seatbelt / Windows 受限令牌；hooks 不再经此沙箱（ADR-047 改授权信任子进程），工具级 MCP/CLI 亦不属此沙箱 | 进程沙箱（泛称能力执行时） | 内核与设计文档 |
 | hooks 读面 | `hooks_read_view` | `GET /v1/capabilities/hooks` 只读投影 `hooks_registry` 单源：按已安装且含 `hooks.json` 的插件返回 `plugin_id/plugin_name/display_name/plugin_enabled/binding_enabled/binding_id/events[{event,count}]/skipped`（外层非法附 `error_code`）及整体 `skipped`，零 handler 命令/参数/正文；无写面（2026-12-29 G2） | — | 能力域与设计文档 |
-| Hooks 设置页 | `hooks_page` | 设置中心「功能」组 `/settings/hooks` 只读页，按五事件分组展示已配置 hooks、handler 数量与绑定启停开关（复用 `plugin:<plugin_id>:hooks.json` 身份键与既有启停端点）；含 loading/empty/error/disabled 态，不提供创建/编辑写面（2026-12-29 G2） | — | 客户端设计文档 |
+| Hooks 设置页 | `hooks_page` | 设置中心「功能」组 `/settings/hooks` 统一聚合页，按事件分组（标准五＋ADR-047 用户源扩展）展示用户级与插件 hooks；用户级条目可编辑/删除/启停（整份 PUT），插件条目标来源/绑定启停/展开正文/跳详情；含 loading/empty/error/disabled 态与「未生效」披露（2026-12-29 统一聚合，取代 G2 只读形态） | — | 客户端设计文档 |
 | tool_profile | `tool_profile` | Agent Plugins 1.1.0 hooks 事件中的便携工具画像：按工具 defined operation 与官方 `is_read_only`/`check_read_only` 语义投影为 `mcp`/`shell`/`file.read`/`file.modify`/`web.fetch` 五类（`web.search` 无原生工具不映射），禁止仅凭工具名或同名字段判定（2026-12-28 S2b） | 工具画像（泛称时） | 能力域与设计文档 |
 | managed-bin | `managed_bin` | 设备级 CLI shim 目录 `<data_root>/managed-bin/`：主进程按内核 CLI 注册表物化稳定 shim 与 `registry.json` 快照，内核 spawn 时 PATH 前置；启用注册、停用/凭证不足撤 shim，零凭证值（2026-12-28 S2a） | 命令目录 | 能力域与设计文档 |
 | 方言识别 | `dialect_detection` | 识别插件容器方言（`standard`/`claude-code`/`qoder`/`workdeck`）并把第三方方言归一化为 Agent Plugins 1.1.0 标准容器的内核 staging 单源层，不支持组件逐项记入 `skipped` 披露（`hooks`/`bin`/`cli`/`mcp-extension` 与不支持组件目录）；解析单源 `capability/dialect.py`（2026-12-28 S3） | — | 插件容器与设计文档 |
@@ -282,7 +282,7 @@
 | 能力 ID | `capability_id` | 能力标识，与全部平台 ID 同为机器生成短 ID（12 字符，见 data-model §2），兼作能力目录名；人可读名称用显示名 | — | 三处统一 |
 | 机器 ID | `short_id` | 平台生成的短资源标识（见 data-model §2.2） | — | 三处统一 |
 | 安装记录 | `install_record` | 能力安装的本地登记（来源、版本、状态、引用边 `references_json`），不等同授权三态；专家默认卸载只停用并保留安装档案，purge 二次确认才删除 schema/绑定/本地登记 | 注册表（指安装态时） | 三处统一 |
-| PLUGIN_DATA | `plugin_data` | 插件目录外独立数据位 `<data_root>/plugin-data/<plugin_id>/`（data-root §1.3）：跨插件更新保留、避开 `capabilities/` 工具读硬拒树；S2b hooks 等插件绑定组件按最小权限读写（写仅此位），卸载默认保留仅用户确认清理（2026-12-28 登记） | 插件数据目录、插件沙箱目录 | 内核与数据根设计 |
+| PLUGIN_DATA | `plugin_data` | 插件目录外独立数据位 `<data_root>/plugin-data/<plugin_id>/`（data-root §1.3）：跨插件更新保留、避开 `capabilities/` 工具读硬拒树；为 hooks 等插件绑定组件的指定数据位（hooks 按授权信任执行，ADR-047），卸载默认保留仅用户确认清理（2026-12-28 登记） | 插件数据目录 | 内核与数据根设计 |
 
 #### A.2.8 产品与平台
 

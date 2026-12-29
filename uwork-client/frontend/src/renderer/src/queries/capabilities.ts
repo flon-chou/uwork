@@ -263,21 +263,36 @@ export async function registerConnector(input: ConnectorRegisterInput): Promise<
   if (result.status !== 200) throw new Error(failureText(result));
 }
 
-/** hooks 读面事件计数（§3.20.8 G2；零命令/参数/正文）。 */
-export interface HookEventCount {
-  event: string;
-  count: number;
+/** hooks handler 明细（统一清单；本地设置 UI 可展示命令，零正文红线约束日志/审计/诊断）。 */
+export interface HookHandlerDetail {
+  command: string;
+  args: string[];
+  matcher: string | null;
+  timeout: number;
+  async: boolean;
+  enabled: boolean;
+  shell: boolean;
+  group?: number;
+  handler?: number;
 }
 
-/** hooks 读面插件行（GET /v1/capabilities/hooks 单源投影）。 */
+/** hooks 事件分组（计数＋handler 明细）。 */
+export interface HookEventDetail {
+  event: string;
+  count: number;
+  handlers: HookHandlerDetail[];
+}
+
+/** hooks 统一清单行（用户级＋插件，来源标注；GET /v1/capabilities/hooks）。 */
 export interface HooksPluginRow {
+  source: "user" | "plugin";
   plugin_id: string;
   plugin_name: string;
   display_name: string;
   plugin_enabled: boolean;
   binding_enabled: boolean;
   binding_id: string;
-  events: HookEventCount[];
+  events: HookEventDetail[];
   skipped: string[];
   error_code?: string;
 }
@@ -287,6 +302,30 @@ export interface CapabilitiesHooksPayload {
   skipped: string[];
 }
 
+function parseHookHandler(value: unknown): HookHandlerDetail | null {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
+  const raw = value as Record<string, unknown>;
+  if (typeof raw.command !== "string") return null;
+  const args = Array.isArray(raw.args)
+    ? raw.args.filter((a): a is string => typeof a === "string")
+    : [];
+  const timeout = typeof raw.timeout === "number" && Number.isFinite(raw.timeout)
+    ? raw.timeout
+    : 600;
+  return {
+    command: raw.command,
+    args,
+    matcher: typeof raw.matcher === "string" ? raw.matcher : null,
+    timeout,
+    async: raw.async === true,
+    enabled: raw.enabled !== false,
+    shell: raw.shell === true,
+    ...(typeof raw.group === "number" && Number.isFinite(raw.group) ? { group: raw.group } : {}),
+    ...(typeof raw.handler === "number" && Number.isFinite(raw.handler)
+      ? { handler: raw.handler } : {}),
+  };
+}
+
 function parseHooksPayload(body: Record<string, unknown>): CapabilitiesHooksPayload {
   const hooks = Array.isArray(body.hooks)
     ? body.hooks.flatMap((item): HooksPluginRow[] => {
@@ -294,12 +333,17 @@ function parseHooksPayload(body: Record<string, unknown>): CapabilitiesHooksPayl
       const raw = item as Record<string, unknown>;
       if (typeof raw.plugin_id !== "string" || raw.plugin_id === "") return [];
       const events = Array.isArray(raw.events)
-        ? raw.events.flatMap((entry): HookEventCount[] => {
+        ? raw.events.flatMap((entry): HookEventDetail[] => {
           if (typeof entry !== "object" || entry === null || Array.isArray(entry)) return [];
           const event = entry as Record<string, unknown>;
           if (typeof event.event !== "string" || event.event === ""
             || typeof event.count !== "number" || !Number.isFinite(event.count)) return [];
-          return [{ event: event.event, count: event.count }];
+          const handlers = Array.isArray(event.handlers)
+            ? event.handlers
+              .map(parseHookHandler)
+              .filter((h): h is HookHandlerDetail => h !== null)
+            : [];
+          return [{ event: event.event, count: event.count, handlers }];
         })
         : [];
       const skipped = Array.isArray(raw.skipped)
@@ -309,14 +353,17 @@ function parseHooksPayload(body: Record<string, unknown>): CapabilitiesHooksPayl
         ? raw.plugin_name : raw.plugin_id;
       const displayName = typeof raw.display_name === "string" && raw.display_name !== ""
         ? raw.display_name : pluginName;
+      const isUser = raw.source === "user";
       return [{
+        source: isUser ? "user" : "plugin",
         plugin_id: raw.plugin_id,
         plugin_name: pluginName,
         display_name: displayName,
         plugin_enabled: raw.plugin_enabled === true,
         binding_enabled: raw.binding_enabled === true,
         binding_id: typeof raw.binding_id === "string" && raw.binding_id !== ""
-          ? raw.binding_id : `plugin:${raw.plugin_id}:hooks.json`,
+          ? raw.binding_id
+          : isUser ? "user" : `plugin:${raw.plugin_id}:hooks.json`,
         events,
         skipped,
         ...(typeof raw.error_code === "string" ? { error_code: raw.error_code } : {}),
@@ -329,7 +376,7 @@ function parseHooksPayload(body: Record<string, unknown>): CapabilitiesHooksPayl
   return { hooks, skipped };
 }
 
-/** hooks 只读读面（§3.20.8 G2）：投影 hooks_registry 单源；启停走既有 capabilities.setEnabled。 */
+/** hooks 统一清单（§3.20.8）：用户级＋插件双源；启停走既有 capabilities.setEnabled。 */
 export function useCapabilitiesHooks() {
   const accountId = useAuthStore((session) => session?.accountId ?? null);
   return useQuery({
@@ -340,4 +387,72 @@ export function useCapabilitiesHooks() {
       return parseHooksPayload(result.body);
     },
   });
+}
+
+/** 用户级 hooks 配置草稿（Claude 方言；整份提交保真，保留非 command 项与跳过项）。 */
+export interface UserHookGroupDraft {
+  matcher?: string;
+  hooks: Record<string, unknown>[];
+}
+
+export interface UserHooksDraft {
+  hooks: Record<string, UserHookGroupDraft[]>;
+  state: Record<string, boolean>;
+}
+
+function parseUserHooks(body: Record<string, unknown>): UserHooksDraft {
+  const hooks: Record<string, UserHookGroupDraft[]> = {};
+  const hooksRaw = body.hooks;
+  if (typeof hooksRaw === "object" && hooksRaw !== null && !Array.isArray(hooksRaw)) {
+    for (const [event, groups] of Object.entries(hooksRaw as Record<string, unknown>)) {
+      if (!Array.isArray(groups)) continue;
+      hooks[event] = groups.flatMap((g): UserHookGroupDraft[] => {
+        if (typeof g !== "object" || g === null || Array.isArray(g)) return [];
+        const group = g as Record<string, unknown>;
+        if (!Array.isArray(group.hooks)) return [];
+        const handlers = group.hooks.filter(
+          (h): h is Record<string, unknown> =>
+            typeof h === "object" && h !== null && !Array.isArray(h),
+        );
+        return [{
+          ...(typeof group.matcher === "string" ? { matcher: group.matcher } : {}),
+          hooks: handlers,
+        }];
+      });
+    }
+  }
+  const state: Record<string, boolean> = {};
+  const stateRaw = body.state;
+  if (typeof stateRaw === "object" && stateRaw !== null && !Array.isArray(stateRaw)) {
+    for (const [key, value] of Object.entries(stateRaw as Record<string, unknown>)) {
+      if (typeof value === "boolean") state[key] = value;
+    }
+  }
+  return { hooks, state };
+}
+
+/** 用户级 hooks 读面（GET /v1/capabilities/hooks/user）：配置＋state；缺失＝空态。 */
+export function useUserHooks() {
+  const accountId = useAuthStore((session) => session?.accountId ?? null);
+  return useQuery({
+    queryKey: accountKey(accountId, "capabilities-hooks-user"),
+    queryFn: async (): Promise<UserHooksDraft> => {
+      const result = await window.uwork.capabilities.hooksUser();
+      if (result.status !== 200) throw new Error("用户级 hooks 读取失败");
+      return parseUserHooks(result.body);
+    },
+  });
+}
+
+/** 用户级整份保存（PUT /v1/capabilities/hooks/user）：失败抛可重试原因（草稿保留由页负责）。 */
+export async function saveUserHooks(payload: UserHooksDraft): Promise<void> {
+  const result = await window.uwork.capabilities.hooksUserSave(payload);
+  if (result.status !== 200) throw new Error(failureText(result));
+}
+
+/** 插件 hooks 正文只读预览（GET /v1/capabilities/{plugin_id}/hooks；详情页消费）。 */
+export async function hooksPluginBody(pluginId: string): Promise<AuthCallResult> {
+  const result = await window.uwork.capabilities.hooksPluginBody(pluginId);
+  if (result.status !== 200) throw new Error(failureText(result));
+  return result;
 }

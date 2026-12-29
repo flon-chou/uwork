@@ -366,8 +366,15 @@ interface UworkBridge {
   capabilities: {
     market: (kind: string) => Promise<AuthCallResult>;
     installed: () => Promise<AuthCallResult>;
-    /** hooks 只读读面（§3.20.8 G2：按插件×事件计数＋启停态＋skipped，零命令/参数/正文）。 */
+    /** hooks 统一清单（§3.20.8：用户级＋插件双源，来源标注＋事件→handler 明细＋skipped）。 */
     hooks: () => Promise<AuthCallResult>;
+    /** 用户级 hooks 读面（§3.18 GET /v1/capabilities/hooks/user）：配置＋state，缺失＝空态。 */
+    hooksUser: () => Promise<AuthCallResult>;
+    /** 用户级整份保存（§3.18 PUT /v1/capabilities/hooks/user）：内核校验＋原子写。 */
+    hooksUserSave: (payload: { hooks: Record<string, unknown>; state: Record<string, boolean> }) =>
+      Promise<AuthCallResult>;
+    /** 插件 hooks 正文只读预览（§3.18 GET /v1/capabilities/{plugin_id}/hooks）。 */
+    hooksPluginBody: (pluginId: string) => Promise<AuthCallResult>;
     /** 消费面分类字典（§3.17；仅 published 分类，code/label/sort_order，无管理面字段）。 */
     marketCategories: (kind: string) => Promise<AuthCallResult>;
     /** 本机能力引用目录（设备＋账号安装、启用/策略/凭证可用性；只读，不触发启停）。 */

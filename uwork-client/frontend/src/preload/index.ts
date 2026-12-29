@@ -139,8 +139,15 @@ const api = {
   capabilities: {
     market: (kind: string) => ipcRenderer.invoke("capabilities:market", kind),
     installed: () => ipcRenderer.invoke("capabilities:installed"),
-    // hooks 只读读面（§3.20.8 G2：按插件×事件计数＋启停态＋skipped，零命令/参数/正文）
+    // hooks 统一清单（§3.20.8：用户级＋插件双源，来源标注＋事件→handler 明细＋skipped）
     hooks: () => ipcRenderer.invoke("capabilities:hooks"),
+    // 用户级 hooks 读面/整份保存（§3.18 GET/PUT /v1/capabilities/hooks/user）
+    hooksUser: () => ipcRenderer.invoke("capabilities:hooks-user"),
+    hooksUserSave: (payload: { hooks: Record<string, unknown>; state: Record<string, boolean> }) =>
+      ipcRenderer.invoke("capabilities:hooks-user-save", payload),
+    // 插件 hooks 正文只读预览（§3.18 GET /v1/capabilities/{plugin_id}/hooks）
+    hooksPluginBody: (pluginId: string) =>
+      ipcRenderer.invoke("capabilities:hooks-plugin-body", pluginId),
     // 消费面分类字典（§3.17；仅 published 分类，code/label/sort_order）
     marketCategories: (kind: string) =>
       ipcRenderer.invoke("capabilities:marketCategories", kind),

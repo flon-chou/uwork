@@ -17,7 +17,7 @@ import path from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { app, BrowserWindow, dialog, ipcMain } from "electron";
-import { activeAccountId, authedJsonDirect, currentBearerToken, kernelTicketJson } from "./auth";
+import { activeAccountId, authedJsonDirect, currentBearerToken, kernelTicketJson, supervisor } from "./auth";
 import { capabilityDownloadsDir, dataRoot, importStagingDir } from "./paths";
 import { reservePath, releasePath } from "./local-data";
 import { deliverBackgroundEvent } from "./notifications";
@@ -29,6 +29,38 @@ import { withTraceHeader } from "./trace";
 interface IpcResult {
   status: number;
   body: Record<string, unknown>;
+}
+
+/** hooks 用户级 GET/PUT 票据通道（镜像 personal-preference；PUT 整份保存内核校验＋原子写）。 */
+async function kernelHooksJson(
+  path: string,
+  init: { method: "GET" | "PUT"; body?: unknown },
+): Promise<IpcResult> {
+  const accountId = activeAccountId();
+  if (accountId === null) return { status: 401, body: { detail: "未登录" } };
+  let response: Response;
+  try {
+    response = await supervisor.request(path, {
+      method: init.method,
+      headers: {
+        "content-type": "application/json",
+        "x-uwork-kernel-ticket": supervisor.ticket(accountId),
+      },
+      body: init.body === undefined ? undefined : JSON.stringify(init.body),
+    });
+  } catch {
+    return { status: 503, body: { detail: "内核未启动或不可达" } };
+  }
+  const text = await response.text();
+  let parsed: Record<string, unknown> = {};
+  if (text) {
+    try {
+      parsed = JSON.parse(text) as Record<string, unknown>;
+    } catch {
+      parsed = { detail: text };
+    }
+  }
+  return { status: response.status, body: parsed };
 }
 
 /** 命令目录安全投影白名单：仅 key/plugin/name/description/argument_hint/allowed_tools。 */
@@ -268,11 +300,38 @@ export function registerCapabilitiesIpc(): void {
     return kernelTicketJson("/v1/capabilities");
   });
 
-  // hooks 只读读面（§3.18/§3.20.8 G2）：投影内核 hooks_registry 单源，零命令/参数/正文
+  // hooks 统一清单（§3.18/§3.20.8）：用户级＋插件双源，来源标注＋handler 明细＋skipped
   ipcMain.handle("capabilities:hooks", async (): Promise<IpcResult> => {
     if (activeAccountId() === null) return { status: 401, body: { detail: "未登录" } };
     return kernelTicketJson("/v1/capabilities/hooks");
   });
+
+  // 用户级 hooks 读面（§3.18 GET /v1/capabilities/hooks/user）：配置＋state，缺失＝空态
+  ipcMain.handle("capabilities:hooks-user", async (): Promise<IpcResult> => {
+    if (activeAccountId() === null) return { status: 401, body: { detail: "未登录" } };
+    return kernelHooksJson("/v1/capabilities/hooks/user", { method: "GET" });
+  });
+
+  // 用户级整份保存（§3.18 PUT /v1/capabilities/hooks/user）：内核校验＋原子写，失败透传错误码
+  ipcMain.handle(
+    "capabilities:hooks-user-save",
+    async (_e, payload: unknown): Promise<IpcResult> => {
+      if (activeAccountId() === null) return { status: 401, body: { detail: "未登录" } };
+      const body = typeof payload === "object" && payload !== null ? payload : {};
+      return kernelHooksJson("/v1/capabilities/hooks/user", { method: "PUT", body });
+    },
+  );
+
+  // 插件 hooks 正文只读预览（§3.18 GET /v1/capabilities/{plugin_id}/hooks）
+  ipcMain.handle(
+    "capabilities:hooks-plugin-body",
+    async (_e, pluginId: string): Promise<IpcResult> => {
+      if (activeAccountId() === null) return { status: 401, body: { detail: "未登录" } };
+      return kernelTicketJson(
+        `/v1/capabilities/${encodeURIComponent(pluginId)}/hooks`,
+      );
+    },
+  );
 
   // 本机能力引用目录（§3.19）：只读安装/启用/策略/凭证可用性；不触发启停或 MCP 业务调用
   ipcMain.handle("capabilities:references", async (_e, input: unknown): Promise<IpcResult> => {

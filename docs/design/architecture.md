@@ -122,7 +122,7 @@
 | OFFICIAL-17 | 工作目录与查看锚点 | workspace.workdir、SessionConfig.cwd | 工具执行根使用 workdir；cwd 只作查看锚点，不用于切换工具目录 |
 | OFFICIAL-18 | 团队 | TeamRecord、TeamMember、TeamPipeline | 专家团 P1，Leader 为主 Agent |
 | OFFICIAL-19 | 记忆 | ReMeMiddleware | 按空间隔离，dream 自动与手动入口 |
-| OFFICIAL-20 | 调度 | SchedulerManager、/schedule | 自动任务 P1，本地调度与错过对账 |
+| OFFICIAL-20 | 调度 | SchedulerManager、/schedule | 自动任务不采用官方触发路径（2026-12-30 Phase 0 裁定：调度层 uwork 自持 APScheduler 库薄编排＋发送链新建会话，官方计时器关闭、schedule_tools 工具组过滤、/schedule 不开放；软件设计 §10.1） |
 | OFFICIAL-21 | 消息渠道 | channel | P2 演进位 |
 | OFFICIAL-22 | 知识库 | KnowledgeBase、RAGMiddleware、QdrantStore | 个人本地库 P0；云端企业库与双源检索 P2 |
 | OFFICIAL-23 | 存储 | AsyncSQLAlchemyStorage、InMemoryMessageBus | SQLite 与内存总线 |
@@ -134,7 +134,7 @@
 | OFFICIAL-29 | 端侧工具与澄清追问（2.0.12） | ChatRequest.client_external_tools、内置 AskUser（公开 extra_agent_tools 装配）、ExternalExecutionResultEvent | 客户端声明并执行端侧工具、结果回填；`read_only` 声明必须如实（真→ALLOW，否→ASK）；禁止另发自研 IPC（ADR-018） |
 | OFFICIAL-30 | 聊天队列与引导（2.0.12） | /chat/queue 五端点、SteeringMiddleware、SteeringInput | 待发 FIFO 与「不打断在跑调用、下一推理边界注入」复用官方；SDK 侧队列不持久，跨重启的待注入项不归官方（ADR-019） |
 | OFFICIAL-31 | 语音转写（2.0.12） | asr/_dashscope、/asr/transcriptions、/asr/realtime/token、WS /asr/realtime | 录音转写输入 P1；凭证与计量走所属栈模型网关，按辅助调用登记（软件设计 §5.4.3/§11.13） |
-| OFFICIAL-32 | 后台任务观测（2.0.12） | background_task_router（官方 docstring 自述 read-only） | 自动任务「排队中/执行中」展示复用官方只读面；错过对账、水位、空间锁与幂等补跑仍为 SELFBUILD-10 |
+| OFFICIAL-32 | 后台任务观测（2.0.12） | background_task_router（官方 docstring 自述 read-only） | 自动任务不使用本项（排队中/执行中以 occurrence 表为唯一展示源，软件设计 §10.3）；错过对账、水位、空间锁与幂等补跑仍为 SELFBUILD-10 |
 | OFFICIAL-33 | 团队事件与子 Agent 人机回环投影（2.0.12 钉版源码核证，2026-12-12） | 状态变更中间件 `team_updated`、内置子 Agent 人机回环投影器、官方 `/chat/` resume 分支按 `reply_id` 解析 worker 或按请求会话直投 | 子 Agent 创建/变更感知、人机回环卡片镜像与回投（以 worker 会话身份复用既有 resume/answer）；不自建投影器、不绕开 `create_app`（ADR-024） |
 | OFFICIAL-34 | 会话内规划清单（2.0.12 钉版源码核证，2026-12-12） | `TaskCreate`/`TaskList`/`TaskGet`/`TaskUpdate`、`state.tasks_context`、`CUSTOM:state_updated` | 发送框上方进度胶囊的唯一数据源；只放行清单字段，权限上下文不投影（ADR-024） |
 | OFFICIAL-35 | 工作区实例身份与团队继承（2.0.12 钉版源码核证，2026-12-12） | `SessionConfig.workspace_id`、`AgentCreate` 写入 Leader 的 workspace_id、`WorkspaceManagerBase.assign_workspace_id` | 执行根按工作区实例解析；子 Agent 继承 Leader 实例、不建独立绑定行（ADR-025） |
@@ -183,7 +183,7 @@
 | SELFBUILD-07 | 自定义能力创建、导入与确认 | 复用同一安装与授权机制 |
 | SELFBUILD-08 | 空间元数据同步、绑定、目录与清理 | 官方会话、工作区和记忆承担执行内容 |
 | SELFBUILD-09 | 本地身份桥 | 覆盖官方依赖，不信任明文账号头 |
-| SELFBUILD-10 | 自动任务触发登记、错过对账和结果关联 | 复用官方调度器和会话；「执行中/排队」展示改用官方只读观测端点（OFFICIAL-32），对账、水位与空间锁仍自研 |
+| SELFBUILD-10 | 自动任务调度层薄编排（应触发点计算、触发登记、错过对账、空间锁、报告与审计） | 调度层 uwork 自持（APScheduler 表达式库，非自研 cron）；执行会话复用 uwork 发送链与官方会话，每次发生新建独立会话；不启用官方 SchedulerManager 触发（软件设计 §10.1） |
 | SELFBUILD-11 | 知识库句柄注册、生命周期与显式失败 | 官方 RAG 管线、向量库和 Parser |
 
 内核产品层总量只统计不设限（2026-11-28 用户裁定取消原 9,650 行上限），单文件上限默认为 **400 行**（但也不为凑行数过度拆分，特殊情况允许超限），测试和纯生成物不计；不得把同一职责拆到单文件上限外规避。旧明细区间求和为 3,310–3,940 行，不能支持旧总计“3,310–3,380”的结论，因此不再把旧估算作为当前承诺。新增闭环设计的实际适配成本必须经官方复用验证后核算；单文件超限先削减重复自研，仍无法满足时另行裁定，不擅自上调上限。本轮采纳 OFFICIAL-29~32 的净效果为**减自研**：队列状态机与顺序变更、推理边界注入、端侧工具执行回路与转写端点均由官方给出，内核侧只余装配与薄适配；节省额与残留适配行数在实现后按同一统计口径核算，不在本文预先声称。单文件超限的机械口径：超限文件须在 `scripts/guardrails/kernel_budget.py` 的 `OVER_LIMIT_REGISTERED` 登记（相对内核根的路径＋理由），未登记即违规；已登记项在门禁输出中列明行数与理由，不静默放行。`assembly/app.py`（官方 `create_app` 接线与产品路由注册的装配入口）经 2026-12-25 用户裁定登记为允许超限。
@@ -239,7 +239,7 @@
 | ADR-012 | 云端不存用户会话正文；授权处理与本地存储分别声明 | 已接受 |
 | ADR-013 | 自研模型网关，不集成外部网关服务 | 已接受 |
 | ADR-014 | 专家定义云端真源，正文仅在本地内存使用 | 已接受；磁盘红验待实现 |
-| ADR-015 | 自动任务在本地调度执行，错过登记但不自动补跑 | 已接受 |
+| ADR-015 | 自动任务在本地调度执行，错过登记但不自动补跑；2026-12-30 补充：调度层 uwork 自持 APScheduler 库薄编排＋发送链会话层，官方 SchedulerManager 不承载触发，每次发生新建独立会话（软件设计 §10.1/§10.4） | 已接受 |
 | ADR-016 | 实时计量、不预占，硬额度耗尽仅当前模型调用收尾，尾差平台承担 | 已接受；需求 README §5.6 R-O/R-P |
 | ADR-017 | 组织空间仅共享元数据，本地内容独立；组织终态异步收敛到设备 | 当前设计；内容共享仍为 P2 |
 | ADR-018 | 端侧工具与澄清式追问复用官方客户端声明通道（OFFICIAL-29），禁止另发自研 IPC；客户端执行并回填结果 | 已接受（2026-11-18）；`read_only` 自报不得绕过确认属实现前红验 |

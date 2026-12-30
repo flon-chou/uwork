@@ -72,7 +72,7 @@ export function Settings({ section = "general" }: SettingsProps) {
           </div>
           {section === "capabilities" && (
             <div className="uw-page-head-actions">
-              <Button onClick={() => navigate("/capabilities")}>能力市场</Button>
+              <Button onClick={() => navigate("/capabilities")}>扩展能力</Button>
               <Button onClick={openImport}>导入</Button>
             </div>
           )}

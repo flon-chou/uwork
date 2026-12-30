@@ -5,7 +5,7 @@ describe("导航清单", () => {
   it("上部为空，底部三项无分组；计费不在主导航（入口收敛到设置中心）", () => {
     expect(navigationItems("top")).toEqual([]);
     expect(navigationItems("bottom").map((item) => item.label)).toEqual([
-      "专家", "能力市场", "知识库",
+      "专家", "扩展能力", "知识库",
     ]);
     expect(routeItems.some((item) => item.path === "/settings/billing")).toBe(true);
     expect(routeItems.find((item) => item.path === "/settings/billing")?.placement).toBeUndefined();

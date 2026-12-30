@@ -11,7 +11,7 @@ export interface RouteItem {
 export const routeItems: RouteItem[] = [
   { path: "/", label: "新会话" },
   { path: "/experts", label: "专家", icon: "team", placement: "bottom" },
-  { path: "/capabilities", label: "能力市场", icon: "appstore", placement: "bottom" },
+  { path: "/capabilities", label: "扩展能力", icon: "appstore", placement: "bottom" },
   { path: "/capabilities/:kind/:id", label: "能力详情" },
   { path: "/automations", label: "定时任务" },
   { path: "/automations/templates", label: "定时任务模板" },

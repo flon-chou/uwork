@@ -441,8 +441,8 @@
 | `settings.open` | `Mod+,` | 全局 |
 | `navigation.back` | `Mod+[`（macOS）／`Alt+Left`（Windows/Linux） | 全局 |
 | `navigation.forward` | `Mod+]`（macOS）／`Alt+Right`（Windows/Linux） | 全局 |
-| `navigation.next` | `Ctrl+Tab` | 全局（按主导航顺序循环：专家→能力市场→知识库） |
-| `navigation.goto.1`～`navigation.goto.3` | `Ctrl+1`～`Ctrl+3` | 全局（直达专家／能力市场／知识库） |
+| `navigation.next` | `Ctrl+Tab` | 全局（按主导航顺序循环：专家→扩展能力→知识库） |
+| `navigation.goto.1`～`navigation.goto.3` | `Ctrl+1`～`Ctrl+3` | 全局（直达专家／扩展能力／知识库） |
 | `sidebar.toggle` | `Mod+B` | 全局 |
 | `task.new` | `Mod+N` | 全局 |
 | `composer.focus` | `Mod+L` | 全局 |

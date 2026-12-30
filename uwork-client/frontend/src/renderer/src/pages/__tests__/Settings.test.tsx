@@ -366,12 +366,12 @@ describe("设置中心页面", () => {
     expect(within(dialog).getByText(/SKILL\.md/)).toBeInTheDocument();
   });
 
-  it("我的能力页头右侧单入口：能力市场＋导入，工具条与空态不再重复导入", async () => {
+  it("我的能力页头右侧单入口：扩展能力＋导入，工具条与空态不再重复导入", async () => {
     vi.stubGlobal("uwork", windowUwork());
     renderSettings("capabilities");
     expect(await screen.findByText("暂无内容")).toBeInTheDocument();
     const head = document.querySelector(".uw-settings-head") as HTMLElement;
-    expect(within(head).getByRole("button", { name: /能力市场/ })).toBeInTheDocument();
+    expect(within(head).getByRole("button", { name: /扩展能力/ })).toBeInTheDocument();
     expect(within(head).getByRole("button", { name: /导\s*入/ })).toBeInTheDocument();
     expect(screen.getAllByRole("button", { name: /导\s*入/ })).toHaveLength(1);
     await userEvent.click(within(head).getByRole("button", { name: /导\s*入/ }));

@@ -9,7 +9,8 @@
 - **优先级 / 交付范围**：P0 · MVP 必须（GA 前）
 - **关联**：REQ-CAPABILITY-01；软件设计 §3.12（来源与展示）
 - **验收标准**：
-  - Given 市场页，When 打开，Then 三 Tab：插件/技能/连接器。
+  - Given 市场页，When 打开，Then 顶部不设页面标题，直接为三 Tab：插件/技能/连接器，并显示当前类型简介。
+  - Given 分类筛选行，When 分类数量超出可用宽度，Then 保持单行横向滚动，悬停或聚焦该行时显示左右滚动箭头。
   - Given 卡片，When 渲染，Then 四要素：服务/发布者/能力/所需权限。
   - Given 已安装能力，When 查看，Then 仅显示「已安装」状态徽标，点击跳转 `/library?type=capability`「我的能力」管理。
   - Given 组织白名单外能力，When 查看，Then 显示「组织未授权」（安装按钮禁用并说明原因）。

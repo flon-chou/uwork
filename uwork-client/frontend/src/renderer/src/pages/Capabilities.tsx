@@ -1,10 +1,17 @@
-// 能力市场发现页（2026-12-25 版式整改轮）：
-// 三类型 Tab ＋ Hero ＋ 分类 chips ＋ 分区行式列表（最新上架／各分类分区）＋「查看更多」；
+// 扩展能力发现页（2026-12-25 版式整改轮；2026-12-30 顶部与分类行修订）：
+// 顶部直接为三类型 Tab＋简介＋页面级动作；分类 chips 单行横向滚动（悬停/聚焦显示左右箭头）；
+// 分区行式列表（最新上架／各分类分区）＋「查看更多」；
 // 行内动作矩阵＝安装／更新／已安装／组织未授权；详情跳独立整页（/capabilities/:kind/:id）。
 
-import { DownloadOutlined, PlusOutlined, ReloadOutlined, SearchOutlined } from "@ant-design/icons";
+import {
+  LeftOutlined,
+  PlusOutlined,
+  ReloadOutlined,
+  RightOutlined,
+  SearchOutlined,
+} from "@ant-design/icons";
 import { App as AntdApp, Button, Input, Skeleton } from "antd";
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 import {
   useCapabilityMarket,
@@ -114,6 +121,38 @@ function CapabilitiesView() {
     return categoryRows.some((row) => row.code === code) ? code : null;
   };
 
+  const chipsRef = useRef<HTMLDivElement>(null);
+  const [chipScroll, setChipScroll] = useState({ left: false, right: false });
+  const syncChipScroll = useCallback(() => {
+    const node = chipsRef.current;
+    if (node === null) return;
+    const maxScroll = node.scrollWidth - node.clientWidth;
+    setChipScroll({
+      left: node.scrollLeft > 1,
+      right: maxScroll - node.scrollLeft > 1,
+    });
+  }, []);
+  useEffect(() => {
+    syncChipScroll();
+    const node = chipsRef.current;
+    if (node === null) return;
+    const observer = typeof ResizeObserver === "undefined"
+      ? null
+      : new ResizeObserver(syncChipScroll);
+    observer?.observe(node);
+    window.addEventListener("resize", syncChipScroll);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener("resize", syncChipScroll);
+    };
+  }, [categoryRows, syncChipScroll]);
+
+  const scrollChips = (direction: -1 | 1) => {
+    const node = chipsRef.current;
+    if (node === null) return;
+    node.scrollBy({ left: direction * Math.max(node.clientWidth * 0.7, 160), behavior: "smooth" });
+  };
+
   const filtered = useMemo(() => items.filter((item) => {
     if (keyword === "") return true;
     const haystack = [
@@ -203,34 +242,34 @@ function CapabilitiesView() {
       if (unauthorized(item.capability_id)) {
         return (
           <Button
+            className="uw-market-card-action uw-market-card-action-icon"
             size="small"
-            type="text"
-            icon={<DownloadOutlined aria-hidden />}
-            disabled
+            icon={<PlusOutlined aria-hidden />}
+            aria-label="安装需组织管理员授权"
             title="安装需组织管理员授权"
-          >
-            安装
-          </Button>
+            disabled
+          />
         );
       }
       return (
         <Button
+          className="uw-market-card-action uw-market-card-action-icon"
           size="small"
-          type="text"
-          icon={<DownloadOutlined aria-hidden />}
+          icon={<PlusOutlined aria-hidden />}
+          aria-label="安装"
+          title="安装"
           loading={installing === item.capability_id}
           onClick={() => void install(item, false)}
-        >
-          安装
-        </Button>
+        />
       );
     }
     const latest = item.versions[0]?.version;
     if (isUpdateAvailable(existing.version, latest)) {
       return (
         <Button
+          className="uw-market-card-action uw-market-card-action-update"
           size="small"
-          type="text"
+          autoInsertSpace={false}
           loading={installing === item.capability_id}
           onClick={() => void install(item, true)}
         >
@@ -238,8 +277,7 @@ function CapabilitiesView() {
         </Button>
       );
     }
-    // 已安装且为市场最新：名称旁给「已安装」标记，行尾不再给按钮（与参考版式一致）
-    return undefined;
+    return <span className="uw-cap-row-installed">已安装</span>;
   };
 
   const keywordActive = keyword !== "";
@@ -253,24 +291,7 @@ function CapabilitiesView() {
   return (
     <div className="uw-page uw-market-page">
       <div className="uw-page-inner">
-        <div className="uw-page-head">
-          <div>
-            <h1 className="uw-page-title">能力市场</h1>
-            <p className="uw-page-sub">插件 · 技能 · 连接器</p>
-          </div>
-          <div className="uw-page-head-actions">
-            <Link className="uw-page-link" to="/settings/capabilities">我的能力</Link>
-            <Button
-              type="primary"
-              icon={<PlusOutlined aria-hidden />}
-              onClick={openAdd}
-            >
-              添加{kindMeta.label}
-            </Button>
-          </div>
-        </div>
-
-        <div className="uw-market-bar">
+        <div className="uw-market-head uw-drag">
           <CapabilityKindTabs
             kind={kind}
             onSelect={(next) => {
@@ -278,11 +299,27 @@ function CapabilitiesView() {
               setCategory(null);
               setExpanded([]);
             }}
+            extra={(
+              <div className="uw-market-head-actions">
+                <Link className="uw-page-link" to="/settings/capabilities">我的能力</Link>
+                <Button
+                  type="primary"
+                  icon={<PlusOutlined aria-hidden />}
+                  onClick={openAdd}
+                >
+                  添加{kindMeta.label}
+                </Button>
+              </div>
+            )}
           />
+        </div>
+
+        <div className="uw-market-bar">
+          <p className="uw-market-intro">{kindMeta.intro}</p>
           <div className="uw-market-bar-actions">
             <Button
               icon={<ReloadOutlined aria-hidden />}
-              aria-label="刷新能力市场"
+              aria-label="刷新扩展能力"
               onClick={refresh}
             />
             <Input
@@ -298,34 +335,62 @@ function CapabilitiesView() {
         </div>
 
         {categoryRows.length > 0 && (
-          <div className="uw-market-chips" role="group" aria-label="按分类筛选">
-            <button
-              type="button"
-              className={`uw-market-filter-chip${category === null ? " uw-market-filter-chip-active" : ""}`}
-              aria-pressed={category === null}
-              onClick={() => setCategory(null)}
+          <div className="uw-market-chips-shell">
+            {chipScroll.left && (
+              <Button
+                className="uw-market-chips-arrow uw-market-chips-arrow-left"
+                size="small"
+                shape="circle"
+                icon={<LeftOutlined aria-hidden />}
+                aria-label="向左滚动分类"
+                onClick={() => scrollChips(-1)}
+              />
+            )}
+            <div
+              ref={chipsRef}
+              className="uw-market-chips"
+              role="group"
+              aria-label="按分类筛选"
+              onScroll={syncChipScroll}
             >
-              全部
-            </button>
-            {categoryRows.map((row) => (
               <button
-                key={row.code}
                 type="button"
-                className={`uw-market-filter-chip${category === row.code ? " uw-market-filter-chip-active" : ""}`}
-                aria-pressed={category === row.code}
-                onClick={() => {
-                  setCategory(category === row.code ? null : row.code);
-                  setExpanded([]);
-                }}
+                className={`uw-market-filter-chip${category === null ? " uw-market-filter-chip-active" : ""}`}
+                aria-pressed={category === null}
+                onClick={() => setCategory(null)}
               >
-                {row.label}
+                全部
               </button>
-            ))}
+              {categoryRows.map((row) => (
+                <button
+                  key={row.code}
+                  type="button"
+                  className={`uw-market-filter-chip${category === row.code ? " uw-market-filter-chip-active" : ""}`}
+                  aria-pressed={category === row.code}
+                  onClick={() => {
+                    setCategory(category === row.code ? null : row.code);
+                    setExpanded([]);
+                  }}
+                >
+                  {row.label}
+                </button>
+              ))}
+            </div>
+            {chipScroll.right && (
+              <Button
+                className="uw-market-chips-arrow uw-market-chips-arrow-right"
+                size="small"
+                shape="circle"
+                icon={<RightOutlined aria-hidden />}
+                aria-label="向右滚动分类"
+                onClick={() => scrollChips(1)}
+              />
+            )}
           </div>
         )}
 
         {market.isPending ? (
-          <div className="uw-market-sections" role="status" aria-label="能力市场加载中">
+          <div className="uw-market-sections" role="status" aria-label="扩展能力加载中">
             {Array.from({ length: 4 }, (_, index) => (
               <div key={index} className="uw-market-skeleton" />
             ))}
@@ -333,14 +398,14 @@ function CapabilitiesView() {
         ) : market.isError ? (
           <div className="uw-market-alert" role="alert">
             <div className="uw-market-alert-text">
-              <span className="uw-market-alert-title">能力市场读取失败</span>
+              <span className="uw-market-alert-title">扩展能力读取失败</span>
               <span className="uw-market-alert-desc">请检查网络连接后重试。</span>
             </div>
             <Button size="small" onClick={() => void market.refetch()}>重试</Button>
           </div>
         ) : filtered.length === 0 ? (
           <div className="uw-market-zone">
-            <span>{keywordActive ? "没有匹配的能力" : "能力市场暂无可用能力"}</span>
+            <span>{keywordActive ? "没有匹配的能力" : "扩展能力暂无可用能力"}</span>
             {keywordActive && (
               <button type="button" className="uw-market-zone-action" onClick={() => setSearch("")}>
                 清除搜索
@@ -372,14 +437,9 @@ function CapabilitiesView() {
                           />
                         }
                         title={(
-                          <>
-                            <CardTitleButton onClick={() => openDetail(item)}>
-                              {item.display_name}
-                            </CardTitleButton>
-                            {installedOf(item.capability_id) !== undefined && (
-                              <span className="uw-cap-row-installed">已安装</span>
-                            )}
-                          </>
+                          <CardTitleButton onClick={() => openDetail(item)}>
+                            {item.display_name}
+                          </CardTitleButton>
                         )}
                         description={item.summary ?? "无摘要"}
                         actions={actionsFor(item)}

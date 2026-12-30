@@ -372,7 +372,7 @@ describe("主卡错误边界作用域", () => {
       expect(await screen.findByText("页面暂时无法显示")).toBeInTheDocument();
       expect(screen.queryByText("对话暂时无法显示")).not.toBeInTheDocument();
       expect(screen.queryByRole("button", { name: "返回新会话" })).not.toBeInTheDocument();
-      await userEvent.click(screen.getByRole("link", { name: /能力市场/ }));
+      await userEvent.click(screen.getByRole("link", { name: /扩展能力/ }));
       expect(await screen.findByText("页面内容已恢复")).toBeInTheDocument();
       expect(screen.queryByText("页面暂时无法显示")).not.toBeInTheDocument();
     } finally {
@@ -387,7 +387,7 @@ describe("外壳导航（Q6/Q13）", () => {
     const nav = screen.getByLabelText("主导航");
     expect(await screen.findByRole("link", { name: /知识库/ })).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: /工作空间/ })).toBeNull();
-    for (const label of ["专家", "能力市场", "知识库"]) {
+    for (const label of ["专家", "扩展能力", "知识库"]) {
       expect(withinNav(nav, label)).toBe(true);
     }
     expect(withinNav(nav, "计费与套餐")).toBe(false);

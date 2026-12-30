@@ -52,7 +52,7 @@ export const SHORTCUT_COMMANDS: readonly ShortcutCommand[] = [
   { id: "navigation.forward", label: "前进", scope: "global", defaultKeys: "Alt+Right", macDefaultKeys: "Mod+]" },
   { id: "navigation.next", label: "切换到下一个导航入口", scope: "global", defaultKeys: "Ctrl+Tab" },
   { id: "navigation.goto.1", label: "打开专家", scope: "global", defaultKeys: "Ctrl+1" },
-  { id: "navigation.goto.2", label: "打开能力市场", scope: "global", defaultKeys: "Ctrl+2" },
+  { id: "navigation.goto.2", label: "打开扩展能力", scope: "global", defaultKeys: "Ctrl+2" },
   { id: "navigation.goto.3", label: "打开知识库", scope: "global", defaultKeys: "Ctrl+3" },
   { id: "sidebar.toggle", label: "折叠/展开侧栏", scope: "global", defaultKeys: "Mod+B" },
   { id: "task.new", label: "新建任务", scope: "global", defaultKeys: "Mod+N" },

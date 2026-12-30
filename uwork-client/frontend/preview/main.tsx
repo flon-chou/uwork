@@ -1524,6 +1524,7 @@ const stub = {
             display_name: "公文整理",
             summary: "会议纪要待办提取与通知口径改写",
             publisher: "政务整理组",
+            category_code: "product-design",
             versions: [{ version: "1.2.0", archive_sha256: "stub" }],
           },
           {
@@ -1532,8 +1533,27 @@ const stub = {
             display_name: "档案材料批量预检工具",
             summary: "对批量档案材料进行结构检查、缺失项提示与版本比对，适用于集中整理前的质量复核。",
             publisher: "文档工程组",
+            category_code: "engineering",
             versions: [{ version: "2.0.1", archive_sha256: "stub" }],
           },
+        ],
+      }),
+    marketCategories: (kind: string) =>
+      ok({
+        categories: kind === "connector" ? [] : [
+          { code: "product-design", label: "产品设计", sort_order: 1 },
+          { code: "engineering", label: "技术工程", sort_order: 2 },
+          { code: "gaming", label: "游戏空间", sort_order: 3 },
+          { code: "data-ai", label: "数据智能", sort_order: 4 },
+          { code: "marketing", label: "营销增长", sort_order: 5 },
+          { code: "content", label: "内容创作", sort_order: 6 },
+          { code: "sales", label: "销售商务", sort_order: 7 },
+          { code: "finance", label: "金融投资", sort_order: 8 },
+          { code: "operations", label: "运营人力", sort_order: 9 },
+          { code: "quality", label: "项目质量", sort_order: 10 },
+          { code: "legal", label: "法务安全", sort_order: 11 },
+          { code: "education", label: "教育学习", sort_order: 12 },
+          { code: "other", label: "其他", sort_order: 13 },
         ],
       }),
     installed: () => qaDelayed(qaState === "empty"

@@ -1,16 +1,17 @@
-// 能力市场发现页（2026-12-25 版式整改轮）：
-// 三类型 Tab、Hero 与页面级动作、分类 chips 筛选、分区行列表与「查看更多」、
+// 扩展能力发现页（2026-12-25 版式整改轮；2026-12-30 顶部与分类行修订）：
+// 顶部直接三类型 Tab 与当前类型简介、页面级动作、分类 chips 单行横向滚动、分区行列表与「查看更多」、
 // 行内动作矩阵（安装／更新／已安装／组织未授权）、安装 IPC 编排。
 // 说明：「最新上架」与分类分区存在条目重叠（参考版式同），断言按出现次数取多元素查询。
 
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, useLocation } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import Capabilities from "../pages/Capabilities";
 import type { AuthCallResult } from "../api";
+import { CAPABILITY_KINDS } from "../components/CapabilityKindTabs";
 
 const ok = (body: Record<string, unknown>): Promise<AuthCallResult> =>
   Promise.resolve({ status: 200, body });
@@ -127,20 +128,21 @@ function renderCapabilities(): void {
   );
 }
 
-describe("能力市场发现页", () => {
+describe("扩展能力发现页", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     marketCalls.length = 0;
     installCalls.length = 0;
   });
 
-  it("默认插件类别，切换技能/连接器按 kind 拉取并切换添加动作", async () => {
+  it("默认插件类别，顶部直接三类型 Tab 与简介，切换技能/连接器按 kind 拉取并切换添加动作", async () => {
     vi.stubGlobal("uwork", uworkStub);
     renderCapabilities();
     expect((await screen.findAllByText("政务场景包")).length).toBeGreaterThan(0);
     expect(marketCalls).toContain("plugin");
-    expect(screen.getByRole("heading", { level: 1, name: "能力市场" })).toBeInTheDocument();
-    expect(screen.getByText("插件 · 技能 · 连接器")).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { level: 1, name: "能力市场" })).not.toBeInTheDocument();
+    expect(screen.queryByText("插件 · 技能 · 连接器")).not.toBeInTheDocument();
+    expect(screen.getByText(CAPABILITY_KINDS[0].intro)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "我的能力" })).toHaveAttribute(
       "href",
       "/settings/capabilities",
@@ -151,11 +153,13 @@ describe("能力市场发现页", () => {
     expect((await screen.findAllByText("公文著录技能")).length).toBeGreaterThan(0);
     expect(marketCalls).toContain("skill");
     expect(screen.getByRole("tab", { name: "技能" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByText(CAPABILITY_KINDS[1].intro)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /添\s*加技能/ })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("tab", { name: "连接器" }));
     expect((await screen.findAllByText("文档解析连接器")).length).toBeGreaterThan(0);
     expect(marketCalls).toContain("connector");
+    expect(screen.getByText(CAPABILITY_KINDS[2].intro)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /添\s*加连接器/ })).toBeInTheDocument();
   });
 
@@ -205,15 +209,41 @@ describe("能力市场发现页", () => {
     expect(screen.queryByText("公文著录技能")).not.toBeInTheDocument();
   });
 
-  it("已安装条目显示已安装标记；落后版本给更新动作并走安装 IPC", async () => {
-    vi.stubGlobal("uwork", uworkStub);
+  it("已安装条目在卡片右上角显示标签或更新动作；更新走安装 IPC", async () => {
+    vi.stubGlobal("uwork", {
+      ...uworkStub,
+      capabilities: {
+        ...uworkStub.capabilities,
+        installed: () => ok({
+          capabilities: [
+            { capability_id: "skillaaaa222", kind: "skill", version: "1.0.0",
+              origin: "marketplace", status: "installed",
+              directory: "/data/capabilities/skills/skillaaaa222" },
+            { capability_id: "skillcccc444", kind: "skill", version: "1.2.0",
+              origin: "marketplace", status: "installed",
+              directory: "/data/capabilities/skills/skillcccc444" },
+          ],
+        }),
+      },
+    } as unknown as Window["uwork"]);
     renderCapabilities();
     fireEvent.click(screen.getByRole("tab", { name: "技能" }));
     await screen.findAllByText("公文著录技能");
-    expect(screen.getAllByText("已安装").length).toBeGreaterThan(0);
+
+    const cards = screen.getAllByTestId("market-card");
+    const installedCard = cards.find((card) => within(card).queryByText("档案归整技能") !== null);
+    expect(installedCard).toBeDefined();
+    const head = (installedCard as HTMLElement).querySelector(".uw-cap-row-head") as HTMLElement;
+    expect(within(head).queryByText("已安装")).not.toBeInTheDocument();
+    const installedTag = within(installedCard as HTMLElement).getByText("已安装");
+    expect(installedTag).toHaveClass("uw-cap-row-installed");
+    expect(installedTag.closest(".uw-cap-row-actions")).not.toBeNull();
+    expect((installedCard as HTMLElement).querySelector(".anticon-check")).toBeNull();
+
     const updateButton = screen.getAllByRole("button", { name: /更\s*新/ })[0];
     expect(updateButton).toBeInTheDocument();
-    expect(updateButton).toHaveClass("ant-btn-sm", "ant-btn-text");
+    expect(updateButton).toHaveClass("ant-btn-sm", "uw-market-card-action", "uw-market-card-action-update");
+    expect(updateButton.closest(".uw-cap-row-actions")).not.toBeNull();
     fireEvent.click(updateButton);
     await waitFor(() => expect(installCalls).toHaveLength(1));
     expect(installCalls[0]).toEqual({
@@ -221,21 +251,42 @@ describe("能力市场发现页", () => {
       version: "1.2.0",
       archive_sha256: "a".repeat(64),
     });
+
+    const recipes = readFileSync(
+      path.join(process.cwd(), "src/renderer/src/theme/recipes.css"),
+      "utf8",
+    );
+    expect(recipes).toMatch(
+      /\.uw-market-card-action\.ant-btn\s*\{[^}]*height:\s*var\(--uw-market-card-action-size\)/s,
+    );
+    expect(recipes).toMatch(
+      /\.uw-market-card-action-icon\.ant-btn\s*\{[^}]*width:\s*var\(--uw-market-card-action-size\)/s,
+    );
+    expect(recipes).toMatch(
+      /\.uw-cap-row-icon\s*\{[^}]*align-self:\s*stretch[^}]*aspect-ratio:\s*1 \/ 1/s,
+    );
+    expect(recipes).toMatch(
+      /\.uw-cap-row-icon > \.uw-market-card-icon\s*\{[^}]*height:\s*100%/s,
+    );
   });
 
-  it("组织未授权：安装禁用", async () => {
+  it("组织未授权：安装按钮为禁用态右上角图标按钮", async () => {
     vi.stubGlobal("uwork", uworkStub);
     renderCapabilities();
     fireEvent.click(screen.getByRole("tab", { name: "技能" }));
     await screen.findAllByText("会议纪要技能");
-    const installButtons = screen.getAllByRole("button", { name: /^安\s*装$/ });
+    const unauthorizedButtons = screen.getAllByRole("button", { name: "安装需组织管理员授权" });
+    const installButtons = screen.getAllByRole("button", { name: "安装" });
+    expect(unauthorizedButtons.length).toBeGreaterThan(0);
     expect(installButtons.length).toBeGreaterThan(0);
-    expect(installButtons.some((button) => button.hasAttribute("disabled"))).toBe(true);
-    // 卡片安装按钮统一行内小尺寸＋下载图标（禁用态同样）
-    for (const button of installButtons) {
-      expect(button).toHaveClass("ant-btn-sm", "ant-btn-text");
-      expect(button.querySelector(".anticon-download")).not.toBeNull();
+    for (const button of [...unauthorizedButtons, ...installButtons]) {
+      expect(button).toHaveClass("ant-btn-sm", "uw-market-card-action", "uw-market-card-action-icon");
+      expect(button.querySelector(".anticon-plus")).not.toBeNull();
+      expect(button.closest(".uw-cap-row-actions")).not.toBeNull();
     }
+    expect(unauthorizedButtons.every((button) => button.hasAttribute("disabled"))).toBe(true);
+    expect(unauthorizedButtons[0]).toHaveAttribute("title", "安装需组织管理员授权");
+    expect(installButtons.every((button) => !button.hasAttribute("disabled"))).toBe(true);
   });
 
   it("搜索按名称与说明过滤并给清除动作", async () => {
@@ -281,11 +332,57 @@ describe("能力市场发现页", () => {
     expect(screen.queryByRole("group", { name: "按分类筛选" })).not.toBeInTheDocument();
   });
 
-  it("类型 Tab 等宽（固定宽 token 单源）且分区 token 有定义", async () => {
+  it("分类 chips 单行横向滚动：按可滚动方向显示左右箭头，悬停或聚焦时显隐，箭头可滚动", async () => {
+    vi.stubGlobal("uwork", uworkStub);
+    renderCapabilities();
+    fireEvent.click(screen.getByRole("tab", { name: "技能" }));
+    await screen.findAllByText("公文著录技能");
+    const chips = screen.getByRole("group", { name: "按分类筛选" });
+    expect(screen.queryByRole("button", { name: "向左滚动分类" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "向右滚动分类" })).not.toBeInTheDocument();
+
+    Object.defineProperty(chips, "scrollWidth", { configurable: true, value: 900 });
+    Object.defineProperty(chips, "clientWidth", { configurable: true, value: 320 });
+    Object.defineProperty(chips, "scrollLeft", { configurable: true, writable: true, value: 0 });
+    const scrollBy = vi.fn();
+    Object.defineProperty(chips, "scrollBy", { configurable: true, value: scrollBy });
+    fireEvent.scroll(chips);
+
+    expect(screen.queryByRole("button", { name: "向左滚动分类" })).not.toBeInTheDocument();
+    const right = await screen.findByRole("button", { name: "向右滚动分类" });
+    expect(right).toHaveClass("ant-btn", "ant-btn-circle");
+    fireEvent.click(right);
+    expect(scrollBy).toHaveBeenCalledWith({ left: 224, behavior: "smooth" });
+
+    Object.defineProperty(chips, "scrollLeft", { configurable: true, writable: true, value: 290 });
+    fireEvent.scroll(chips);
+    const left = await screen.findByRole("button", { name: "向左滚动分类" });
+    expect(left).toHaveClass("ant-btn", "ant-btn-circle");
+    expect(screen.getByRole("button", { name: "向右滚动分类" })).toBeInTheDocument();
+
+    Object.defineProperty(chips, "scrollLeft", { configurable: true, writable: true, value: 580 });
+    fireEvent.scroll(chips);
+    expect(screen.getByRole("button", { name: "向左滚动分类" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "向右滚动分类" })).not.toBeInTheDocument();
+
+    const recipes = readFileSync(
+      path.join(process.cwd(), "src/renderer/src/theme/recipes.css"),
+      "utf8",
+    );
+    expect(recipes).toMatch(/\.uw-market-chips\s*\{[^}]*flex-wrap:\s*nowrap/s);
+    expect(recipes).toMatch(/\.uw-market-chips\s*\{[^}]*overflow-x:\s*auto/s);
+    expect(recipes).not.toMatch(/\.uw-market-chips\s*\{[^}]*flex-wrap:\s*wrap/s);
+    expect(recipes).toMatch(
+      /\.uw-market-chips-shell:hover \.uw-market-chips-arrow,\s*\.uw-market-chips-shell:focus-within \.uw-market-chips-arrow/s,
+    );
+  });
+
+  it("类型 Tab 为胶囊样式（设计 token 单源）且分区 token 有定义", async () => {
     vi.stubGlobal("uwork", uworkStub);
     renderCapabilities();
     await screen.findAllByText("政务场景包");
     expect(screen.getAllByRole("tab")).toHaveLength(3);
+    expect(screen.getByRole("tab", { name: "插件" }).closest(".ant-tabs-tab")).not.toBeNull();
     const recipes = readFileSync(
       path.join(process.cwd(), "src/renderer/src/theme/recipes.css"),
       "utf8",
@@ -294,9 +391,22 @@ describe("能力市场发现页", () => {
       path.join(process.cwd(), "src/renderer/src/theme/tokens.css"),
       "utf8",
     );
-    expect(tokens).toMatch(/--uw-market-tab-width:\s*\d+px;/);
+    expect(tokens).toMatch(/--uw-market-card-action-size:\s*\d+px;/);
+    expect(tokens).not.toMatch(/--uw-market-tab-width/);
     expect(recipes).toMatch(
-      /\.uw-market-tab\s*\{[^}]*width:\s*var\(--uw-market-tab-width\)/s,
+      /\.uw-market-tabs\.ant-tabs \.ant-tabs-nav::before\s*\{[^}]*display:\s*none/s,
+    );
+    expect(recipes).toMatch(
+      /\.uw-market-tabs\.ant-tabs \.ant-tabs-tab\s*\{[^}]*border-radius:\s*var\(--uw-market-control-radius\)/s,
+    );
+    expect(recipes).toMatch(
+      /\.uw-market-tabs\.ant-tabs \.ant-tabs-tab\s*\{[^}]*padding:\s*0 var\(--uw-space-3\)/s,
+    );
+    expect(recipes).toMatch(
+      /\.uw-market-tabs\.ant-tabs \.ant-tabs-tab\.ant-tabs-tab-active\s*\{[^}]*background:\s*var\(--uw-market-status-neutral-bg\)/s,
+    );
+    expect(recipes).toMatch(
+      /\.uw-market-tabs\.ant-tabs \.ant-tabs-ink-bar\s*\{[^}]*display:\s*none/s,
     );
     expect(tokens).toMatch(/--uw-space-5:\s*\d+px;/);
   });

@@ -293,3 +293,15 @@
   gap: var(--uw-space-2);
   margin-top: var(--uw-space-1);
 }
+
+.uw-automation-occurrence-total {
+  margin: 0 0 var(--uw-space-2);
+  color: var(--uw-text-tertiary);
+  font-size: var(--uw-text-xs);
+}
+
+.uw-automation-occurrence-more {
+  display: flex;
+  justify-content: center;
+  padding-top: var(--uw-space-3);
+}

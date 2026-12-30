@@ -12,6 +12,7 @@ import {
   localMomentText,
   missedCountText,
   occurrenceStatusLabel,
+  occurrenceTotalText,
 } from "../../copy/automation";
 import { describeError, errorCodeMessage, queryErrorMessage } from "../../copy/errors";
 import { parseTimestamp } from "../../format/datetime";
@@ -83,6 +84,10 @@ export function AutomationOccurrenceDrawer({
     setRerunState((current) => ({ ...current, [occurrenceId]: next }));
     if (result.status !== 200) message.error(describeError(result).message);
   };
+
+  const occurrences =
+    query.data?.pages.flatMap((page) => page.occurrences) ?? [];
+  const total = query.data?.pages[0]?.total ?? 0;
 
   const renderRow = (row: AutomationOccurrenceView) => {
     const elapsed = elapsedMs(row);
@@ -170,13 +175,29 @@ export function AutomationOccurrenceDrawer({
           <Button size="small" onClick={() => void query.refetch()}>{AUTOMATION_COPY.retry}</Button>
         </div>
       ) : (
-        <DataList
-          items={query.data?.occurrences ?? []}
-          rowKey="id"
-          render={renderRow}
-          loading={query.isPending}
-          empty={AUTOMATION_COPY.historyEmpty}
-        />
+        <>
+          {total > 0 && (
+            <p className="uw-automation-occurrence-total">{occurrenceTotalText(total)}</p>
+          )}
+          <DataList
+            items={occurrences}
+            rowKey="id"
+            render={renderRow}
+            loading={query.isPending}
+            empty={AUTOMATION_COPY.historyEmpty}
+          />
+          {query.hasNextPage && (
+            <div className="uw-automation-occurrence-more">
+              <Button
+                size="small"
+                loading={query.isFetchingNextPage}
+                onClick={() => void query.fetchNextPage()}
+              >
+                {AUTOMATION_COPY.loadMore}
+              </Button>
+            </div>
+          )}
+        </>
       )}
     </DetailDrawer>
   );

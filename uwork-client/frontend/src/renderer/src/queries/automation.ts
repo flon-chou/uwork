@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type {
   AuthCallResult,
   AutomationCreateInput,
@@ -149,13 +149,23 @@ export function useAutomationTasks(includeDeleted = false) {
   });
 }
 
+const OCCURRENCE_PAGE_SIZE = 50;
+
 export function useAutomationOccurrences(taskId: string | null) {
   const accountId = useAccountId();
-  return useQuery({
+  return useInfiniteQuery({
     queryKey: accountKey(accountId, "automation-occurrences", taskId),
-    queryFn: async (): Promise<{ occurrences: AutomationOccurrenceView[]; total: number }> => {
+    queryFn: async ({
+      pageParam,
+    }: {
+      pageParam: number;
+    }): Promise<{ occurrences: AutomationOccurrenceView[]; total: number }> => {
       if (taskId === null) throw new Error(UNAVAILABLE);
-      const result = await bridge().occurrences({ task_id: taskId, limit: 50, offset: 0 });
+      const result = await bridge().occurrences({
+        task_id: taskId,
+        limit: OCCURRENCE_PAGE_SIZE,
+        offset: pageParam,
+      });
       if (result.status !== 200) throw new Error(UNAVAILABLE);
       return {
         occurrences: rows(result.body, "occurrences")
@@ -163,6 +173,11 @@ export function useAutomationOccurrences(taskId: string | null) {
           .filter((row): row is AutomationOccurrenceView => row !== null),
         total: count(result.body, "total"),
       };
+    },
+    initialPageParam: 0,
+    getNextPageParam: (lastPage, allPages) => {
+      const loaded = allPages.reduce((sum, page) => sum + page.occurrences.length, 0);
+      return loaded < lastPage.total ? loaded : undefined;
     },
     enabled: taskId !== null,
   });

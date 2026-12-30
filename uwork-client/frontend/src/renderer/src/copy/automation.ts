@@ -60,6 +60,7 @@ export const AUTOMATION_COPY = {
   // 执行记录抽屉
   historyTitle: "执行记录",
   historyEmpty: "还没有执行记录",
+  loadMore: "加载更多",
   plannedAt: "计划时间",
   duration: "耗时",
   queued: "排队",
@@ -152,4 +153,8 @@ export function creditsText(value: number): string {
 
 export function missedCountText(count: number): string {
   return `合并了 ${count} 次错过`;
+}
+
+export function occurrenceTotalText(total: number): string {
+  return `共 ${total} 条记录`;
 }

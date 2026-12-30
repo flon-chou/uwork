@@ -68,6 +68,7 @@ function stubBridge(options: {
   tasks?: AutomationTaskView[];
   deleted?: AutomationTaskView[];
   occurrences?: AutomationOccurrenceView[];
+  occurrenceTotal?: number;
   templates?: AutomationTemplateView[];
   listStatus?: number;
 } = {}) {
@@ -84,10 +85,15 @@ function stubBridge(options: {
     })),
     update: vi.fn(async (_input: Record<string, unknown>) => ok(task() as unknown as Record<string, unknown>)),
     remove: vi.fn(async (_taskId: string) => ({ status: 204, body: {} })),
-    occurrences: vi.fn(async (_input: { task_id: string }) => ok({
-      occurrences: options.occurrences ?? [],
-      total: (options.occurrences ?? []).length,
-    })),
+    occurrences: vi.fn(async (input: { task_id: string; limit?: number; offset?: number }) => {
+      const all = options.occurrences ?? [];
+      const offset = input.offset ?? 0;
+      const limit = input.limit ?? 50;
+      return ok({
+        occurrences: all.slice(offset, offset + limit),
+        total: options.occurrenceTotal ?? all.length,
+      });
+    }),
     rerun: vi.fn(async (_input: {
       task_id: string;
       occurrence_id: string;
@@ -420,6 +426,21 @@ describe("执行记录抽屉（client-ui §128）", () => {
     expect(within(row).getByText(/已汇总三条要点/)).toBeInTheDocument();
     expect(within(row).getByRole("button", { name: "打开原会话" })).toBeInTheDocument();
     expect(document.body.textContent ?? "").not.toMatch(FORBIDDEN);
+  });
+
+  it("执行记录超过一页时显示总数并可加载更早记录", async () => {
+    const many = Array.from({ length: 51 }, (_, index) => occurrence({ id: `occ-${index + 1}` }));
+    const { calls } = stubBridge({ occurrences: many });
+    renderPages();
+    await userEvent.click(await screen.findByLabelText("更多操作 每日公文摘要"));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "执行记录" }));
+    expect(await screen.findByText("共 51 条记录")).toBeInTheDocument();
+    expect(screen.getAllByTestId("automation-occurrence")).toHaveLength(50);
+    await userEvent.click(screen.getByRole("button", { name: button("加载更多") }));
+    await waitFor(() => expect(calls.occurrences).toHaveBeenCalledTimes(2));
+    expect(calls.occurrences.mock.calls[1][0]).toMatchObject({ limit: 50, offset: 50 });
+    await waitFor(() => expect(screen.getAllByTestId("automation-occurrence")).toHaveLength(51));
+    expect(screen.queryByRole("button", { name: button("加载更多") })).toBeNull();
   });
 
   it("已错过记录补跑一次：在途与成功后禁用，重复点击只创建一次", async () => {

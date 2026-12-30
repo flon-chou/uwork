@@ -10,7 +10,7 @@ import {
 } from "../../copy/automation";
 import { describeError, type DescribedError } from "../../copy/errors";
 import { useCreateAutomationTask, useUpdateAutomationTask } from "../../queries/automation";
-import { useWorkspaces } from "../../queries/workspace";
+import { useArchivedSpaces, useWorkspaces } from "../../queries/workspace";
 import {
   blankOncePlan,
   carryPlanTimezone,
@@ -45,6 +45,17 @@ export function AutomationTaskDialog({
   open, mode, task, template, onClose, onSaved,
 }: AutomationTaskDialogProps) {
   const spaces = useWorkspaces();
+  const editingTask = mode === "edit" ? task : undefined;
+  const activeSpaces = spaces.data ?? [];
+  const originalSpaceMissing =
+    editingTask !== undefined &&
+    spaces.data !== undefined &&
+    editingTask.space_id !== "" &&
+    !activeSpaces.some((space) => space.id === editingTask.space_id);
+  const archivedSpaces = useArchivedSpaces({ enabled: originalSpaceMissing });
+  const archivedOriginal = originalSpaceMissing
+    ? archivedSpaces.data?.find((space) => space.id === editingTask.space_id)
+    : undefined;
   const create = useCreateAutomationTask();
   const update = useUpdateAutomationTask();
   const [name, setName] = useState("");
@@ -71,6 +82,8 @@ export function AutomationTaskDialog({
     );
     setPlanDirty(false);
     setEnabled(editing ? task.enabled : true);
+    // 编辑先保留任务原绑定（含已归档不在活跃列表的空间），创建时再按默认空间补齐
+    setSpaceId(editing && task.space_id !== "" ? task.space_id : null);
     setProblem(null);
     setFailure(null);
   }, [open, mode, task, template]);
@@ -80,11 +93,10 @@ export function AutomationTaskDialog({
     const list = spaces.data ?? [];
     if (list.length === 0) return;
     setSpaceId((current) => {
-      if (current !== null && list.some((space) => space.id === current)) return current;
-      if (task !== undefined && list.some((space) => space.id === task.space_id)) return task.space_id;
+      if (current !== null) return current;
       return (list.find((space) => space.kind === "default") ?? list[0]).id;
     });
-  }, [open, spaces.data, task]);
+  }, [open, spaces.data]);
 
   const patchPlan = (patch: Partial<PlanDraft>) => {
     setPlanDirty(true);
@@ -141,7 +153,16 @@ export function AutomationTaskDialog({
     }
   };
 
-  const spaceOptions = (spaces.data ?? []).map((space) => ({ value: space.id, label: space.name }));
+  const spaceOptions: Array<{ value: string; label: string; disabled?: boolean }> =
+    activeSpaces.map((space) => ({ value: space.id, label: space.name }));
+  if (originalSpaceMissing && editingTask !== undefined) {
+    const name = archivedOriginal?.name ?? AUTOMATION_COPY.archivedSpaceUnknown;
+    spaceOptions.push({
+      value: editingTask.space_id,
+      label: `${name}（${AUTOMATION_COPY.archivedSpaceTag}）`,
+      disabled: true,
+    });
+  }
 
   return (
     <Modal
@@ -264,6 +285,9 @@ export function AutomationTaskDialog({
             options={spaceOptions}
             onChange={(value) => setSpaceId(value)}
           />
+          {originalSpaceMissing && spaceId === editingTask?.space_id && (
+            <p className="uw-automation-field-note">{AUTOMATION_COPY.archivedSpaceNote}</p>
+          )}
           {spaces.isError && (
             <p className="uw-automation-field-note">
               工作空间加载失败

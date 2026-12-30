@@ -69,6 +69,7 @@ function stubBridge(options: {
   deleted?: AutomationTaskView[];
   occurrences?: AutomationOccurrenceView[];
   occurrenceTotal?: number;
+  archivedSpaces?: Array<{ id: string; name: string }>;
   templates?: AutomationTemplateView[];
   listStatus?: number;
 } = {}) {
@@ -107,6 +108,15 @@ function stubBridge(options: {
         { id: "sp-default", name: "默认空间", kind: "default", status: "active", updated_at: "2026-12-30T00:00:00Z" },
         { id: "sp-work", name: "公文整理", kind: "normal", status: "active", updated_at: "2026-12-30T00:00:00Z" },
       ],
+    })),
+    listArchived: vi.fn(async () => ok({
+      spaces: (options.archivedSpaces ?? []).map((space) => ({
+        id: space.id,
+        name: space.name,
+        kind: "normal",
+        status: "archived",
+        updated_at: "2026-12-30T00:00:00Z",
+      })),
     })),
   };
   const chat = {
@@ -351,6 +361,29 @@ describe("创建/编辑弹窗计划选择器（client-ui §128）", () => {
     expect(calls.update.mock.calls[0][0]).toMatchObject({
       task_id: "task-1",
       schedule: { type: "calendar", cron: "30 10 * * *", timezone: "Asia/Tokyo" },
+    });
+  });
+
+  it("编辑绑定已归档工作空间的任务时保留原绑定并给出提示", async () => {
+    const { calls } = stubBridge({
+      tasks: [task({ space_id: "sp-archived" })],
+      archivedSpaces: [{ id: "sp-archived", name: "旧项目" }],
+    });
+    renderPages();
+    await userEvent.click(await screen.findByLabelText("更多操作 每日公文摘要"));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "编辑" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("原工作空间已归档，保存时保持不变；如需更换请选择其他工作空间。")).toBeInTheDocument();
+    expect(await within(dialog).findByText("旧项目（已归档）")).toBeInTheDocument();
+    const name = within(dialog).getByLabelText("任务名称");
+    await userEvent.clear(name);
+    await userEvent.type(name, "归档改名");
+    await userEvent.click(within(dialog).getByRole("button", { name: button("保存") }));
+    await waitFor(() => expect(calls.update).toHaveBeenCalledTimes(1));
+    expect(calls.update.mock.calls[0][0]).toMatchObject({
+      task_id: "task-1",
+      name: "归档改名",
+      space_id: "sp-archived",
     });
   });
 

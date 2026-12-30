@@ -222,7 +222,7 @@ export interface ArchivedSessionRow {
   name?: string;
 }
 
-export function useArchivedSpaces() {
+export function useArchivedSpaces(options: { enabled?: boolean } = {}) {
   const accountId = useAuthStore((session) => session?.accountId ?? null);
   return useQuery({
     queryKey: accountKey(accountId, "workspace", "archived"),
@@ -231,6 +231,7 @@ export function useArchivedSpaces() {
       if (result.status !== 200) throw new Error("归档空间读取失败");
       return parseArchivedSpaces(result);
     },
+    enabled: options.enabled ?? true,
   });
 }
 

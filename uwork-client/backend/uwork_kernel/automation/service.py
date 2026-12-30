@@ -7,13 +7,15 @@ from __future__ import annotations
 
 import sqlite3
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from uwork_kernel.automation import reconcile as reconciliation
-from uwork_kernel.automation import store
+from uwork_kernel.automation import records, store
 from uwork_kernel.automation.errors import (
+    AUTOMATION_MODEL_INVALID,
     AUTOMATION_RERUN_CONFLICT,
     AUTOMATION_SPACE_REQUIRED,
     AUTOMATION_TASK_INVALID,
@@ -21,8 +23,24 @@ from uwork_kernel.automation.errors import (
     AUTOMATION_TASK_NOT_FOUND,
     AutomationError,
 )
-from uwork_kernel.automation.schedule import iso_utc, next_due_moment, normalize_schedule
+from uwork_kernel.automation.schedule import (
+    iso_utc,
+    next_due_moment,
+    normalize_schedule,
+)
 from uwork_kernel.automation.store import DefinitionRow, OccurrenceRow
+from uwork_kernel.automation.validation import (
+    NAME_MAX,
+    PROMPT_MAX,
+    clean_model_id,
+    clean_output_mode,
+    expires_moment,
+    normalize_expires,
+    require_text,
+)
+from uwork_kernel.automation.validation import (
+    clean_unattended as unattended_flag,
+)
 from uwork_kernel.platform.audit import AuditWriter
 from uwork_kernel.platform.db import connect_db, tx_db
 
@@ -30,15 +48,13 @@ TASK_LIMIT = 64
 SOURCES = ("blank", "template", "conversation")
 CREATED_EVENT = "automation.task_created"
 DELETED_EVENT = "automation.task_deleted"
-OCCURRENCE_PAGE_MAX = 200
 
 SpaceOwner = Callable[[str], tuple[str, str] | None]
+ModelChecker = Callable[[str], bool | None]
 
+# 编辑请求里「未提供」与「显式置空」必须可区分（model_id/expires_at 置空＝清除）
+UNSET: Any = object()
 
-def _require_text(value: object, label: str) -> str:
-    if not isinstance(value, str) or not value.strip():
-        raise AutomationError(AUTOMATION_TASK_INVALID, f"{label}不能为空")
-    return value.strip()
 
 
 def _next_due(
@@ -48,11 +64,16 @@ def _next_due(
     *,
     consumed: bool,
     enabled: bool,
+    expires_at: datetime | None = None,
 ) -> str | None:
     if consumed or not enabled:
         return None
     moment = next_due_moment(schedule, effective_at, after)
-    return None if moment is None else iso_utc(moment)
+    if moment is None:
+        return None
+    if expires_at is not None and moment >= expires_at:
+        return None
+    return iso_utc(moment)
 
 
 def _require_task(conn: sqlite3.Connection, task_id: str) -> DefinitionRow:
@@ -81,10 +102,23 @@ def _schedule_change(
 class AutomationService:
     """定义域编排；空间归属由调用方注入（装配层传 spaces_manager.space_owner）。"""
 
-    def __init__(self, account_dir: Path, space_owner: SpaceOwner) -> None:
+    def __init__(
+        self,
+        account_dir: Path,
+        space_owner: SpaceOwner,
+        model_checker: ModelChecker | None = None,
+    ) -> None:
         self._db_path = account_dir / "platform.db"
         self._space_owner = space_owner
+        # 返回 None 表示目录快照尚未加载（不判），False 表示明确不存在/不可用
+        self._model_checker = model_checker
         self._audit = AuditWriter()
+
+    def _require_model(self, model_id: str | None) -> None:
+        if model_id is None or self._model_checker is None:
+            return
+        if self._model_checker(model_id) is False:
+            raise AutomationError(AUTOMATION_MODEL_INVALID, "所选模型不存在或不可用")
 
     def _require_space(self, space_id: object) -> str:
         if not isinstance(space_id, str) or not space_id.strip():
@@ -103,14 +137,23 @@ class AutomationService:
         space_id: object,
         enabled: bool = True,
         source: str = "blank",
+        model_id: object = None,
+        expires_at: object = None,
+        output_mode: object = "new_session",
+        unattended: object = True,
     ) -> DefinitionRow:
-        clean_name = _require_text(name, "任务名称")
-        clean_prompt = _require_text(prompt, "任务指令")
+        clean_name = require_text(name, "任务名称", NAME_MAX)
+        clean_prompt = require_text(prompt, "任务指令", PROMPT_MAX)
         if source not in SOURCES:
             raise AutomationError(AUTOMATION_TASK_INVALID, "创建来源无效")
+        now = datetime.now(UTC)
+        clean_model = clean_model_id(model_id)
+        self._require_model(clean_model)
+        clean_expires = normalize_expires(expires_at, now)
+        clean_mode = clean_output_mode(output_mode)
+        clean_unattended = unattended_flag(unattended)
         normalized = normalize_schedule(schedule)
         clean_space = self._require_space(space_id)
-        now = datetime.now(UTC)
         moment = iso_utc(now)
         with tx_db(self._db_path) as conn:
             if store.count_active_definitions(conn) >= TASK_LIMIT:
@@ -128,9 +171,18 @@ class AutomationService:
                 schedule_effective_at=moment,
                 reconciled_through_at=moment,
                 next_due_at=_next_due(
-                    normalized, now, now, consumed=False, enabled=bool(enabled)
+                    normalized,
+                    now,
+                    now,
+                    consumed=False,
+                    enabled=bool(enabled),
+                    expires_at=expires_moment(clean_expires),
                 ),
                 created_at=moment,
+                model_id=clean_model,
+                expires_at=clean_expires,
+                output_mode=clean_mode,
+                unattended=clean_unattended,
             )
             # 审计只记元数据：不含指令正文与输出正文（REQ-QUALITY-04）
             self._audit.append(
@@ -155,6 +207,10 @@ class AutomationService:
         schedule: object = None,
         space_id: object = None,
         enabled: bool | None = None,
+        model_id: object = UNSET,
+        expires_at: object = UNSET,
+        output_mode: object = UNSET,
+        unattended: object = UNSET,
     ) -> DefinitionRow:
         if (
             name is None
@@ -162,12 +218,26 @@ class AutomationService:
             and schedule is None
             and space_id is None
             and enabled is None
+            and model_id is UNSET
+            and expires_at is UNSET
+            and output_mode is UNSET
+            and unattended is UNSET
         ):
             raise AutomationError(AUTOMATION_TASK_INVALID, "须至少修改一项")
-        clean_name = None if name is None else _require_text(name, "任务名称")
-        clean_prompt = None if prompt is None else _require_text(prompt, "任务指令")
+        clean_name = None if name is None else require_text(name, "任务名称", NAME_MAX)
+        clean_prompt = None if prompt is None else require_text(prompt, "任务指令", PROMPT_MAX)
         clean_space = None if space_id is None else self._require_space(space_id)
         now = datetime.now(UTC)
+        model_provided = model_id is not UNSET
+        expires_provided = expires_at is not UNSET
+        mode_provided = output_mode is not UNSET
+        unattended_provided = unattended is not UNSET
+        clean_model = clean_model_id(model_id) if model_provided else None
+        if model_provided:
+            self._require_model(clean_model)
+        clean_expires = normalize_expires(expires_at, now) if expires_provided else None
+        clean_mode = clean_output_mode(output_mode) if mode_provided else None
+        clean_unattended = unattended_flag(unattended) if unattended_provided else None
         moment = iso_utc(now)
         with tx_db(self._db_path) as conn:
             current = _require_task(conn, task_id)
@@ -179,13 +249,25 @@ class AutomationService:
             # 只有明确改运行时间才重置 once 消费态；改名称等不重触（§10.6）
             once_consumed_at = None if schedule_changed else consumed
             new_enabled = current.enabled if enabled is None else bool(enabled)
+            target_space = current.space_id if clean_space is None else clean_space
+            space_changed = clean_space is not None and clean_space != current.space_id
+            target_model = current.model_id if not model_provided else clean_model
+            target_expires = current.expires_at if not expires_provided else clean_expires
+            target_mode = current.output_mode if not mode_provided else str(clean_mode)
+            target_unattended = (
+                current.unattended if not unattended_provided else bool(clean_unattended)
+            )
+            # 合并输出绑定的任务会话随空间变更或改回独立输出作废（§10.2）
+            merged_session_id = current.merged_session_id
+            if target_mode != "merged" or space_changed:
+                merged_session_id = None
             return store.update_definition(
                 conn,
                 task_id,
                 name=current.name if clean_name is None else clean_name,
                 prompt=current.prompt if clean_prompt is None else clean_prompt,
                 schedule=target_schedule,
-                space_id=current.space_id if clean_space is None else clean_space,
+                space_id=target_space,
                 enabled=new_enabled,
                 revision=current.revision + 1,
                 schedule_effective_at=moment,
@@ -196,9 +278,15 @@ class AutomationService:
                     now,
                     consumed=once_consumed_at is not None,
                     enabled=new_enabled,
+                    expires_at=expires_moment(target_expires),
                 ),
                 once_consumed_at=once_consumed_at,
                 updated_at=moment,
+                model_id=target_model,
+                expires_at=target_expires,
+                output_mode=target_mode,
+                merged_session_id=merged_session_id,
+                unattended=target_unattended,
             )
 
     def delete_task(self, task_id: str, *, confirm: object) -> None:
@@ -225,27 +313,26 @@ class AutomationService:
             return store.list_definitions(conn, deleted=include_deleted)
 
     def list_occurrences(
-        self, task_id: str, *, limit: int = 50, offset: int = 0
-    ) -> tuple[list[OccurrenceRow], int]:
+        self,
+        *,
+        task_id: str | None = None,
+        status: str | None = None,
+        limit: int = 50,
+        before: str | None = None,
+    ) -> tuple[list[OccurrenceRow], int, str | None]:
         with connect_db(self._db_path) as conn:
-            if store.load_definition(conn, task_id) is None:
-                raise AutomationError(AUTOMATION_TASK_NOT_FOUND, "定时任务不存在")
-            rows = store.list_occurrences(
-                conn,
-                task_id,
-                limit=max(1, min(int(limit), OCCURRENCE_PAGE_MAX)),
-                offset=max(0, int(offset)),
+            return records.list_occurrences(
+                conn, task_id=task_id, status=status, limit=limit, before=before
             )
-            return rows, store.count_occurrences(conn, task_id)
 
     def rerun(
         self, task_id: str, *, occurrence_id: object, idempotency_id: object
     ) -> OccurrenceRow:
-        trigger_key = f"manual:{_require_text(idempotency_id, '补跑标识')}"
-        target_id = _require_text(occurrence_id, "执行记录标识")
+        trigger_key = f"manual:{require_text(idempotency_id, '补跑标识')}"
+        target_id = require_text(occurrence_id, "执行记录标识")
         moment = iso_utc(datetime.now(UTC))
         with tx_db(self._db_path) as conn:
-            _require_task(conn, task_id)
+            current = _require_task(conn, task_id)
             target = store.load_occurrence(conn, target_id)
             if target is None or target.task_id != task_id:
                 raise AutomationError(AUTOMATION_TASK_NOT_FOUND, "执行记录不存在")
@@ -261,7 +348,7 @@ class AutomationService:
                 raise AutomationError(
                     AUTOMATION_RERUN_CONFLICT, "只有已错过的执行记录可以补跑"
                 )
-            return store.insert_occurrence(
+            created = store.insert_occurrence(
                 conn,
                 task_id=task_id,
                 definition_revision=target.definition_revision,
@@ -274,3 +361,4 @@ class AutomationService:
                 created_at=moment,
                 rerun_of=target_id,
             )
+            return replace(created, task_name=current.name, task_deleted=False)

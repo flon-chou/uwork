@@ -68,8 +68,13 @@ from uwork_kernel.model.custom import (
     ByokGatewayCredential,
     ByokSystemOneCredential,
     configure_custom_models,
+    configured_custom_models,
 )
-from uwork_kernel.model.custom_store import CustomModelSecretStore, CustomModelStore
+from uwork_kernel.model.custom_store import (
+    BYOK_MODEL_PREFIX,
+    CustomModelSecretStore,
+    CustomModelStore,
+)
 from uwork_kernel.model.gateway import GatewayCredential
 from uwork_kernel.model.guard import (
     DiagnosticsQueue,
@@ -171,7 +176,19 @@ def build_app(
         pending_store = PendingReplyStore(account_dir / "platform.db")
         resolver = RoundContextResolver(spaces_manager.workspace_space_status)
         platform_db = account_dir / "platform.db"
-        automation_service = AutomationService(account_dir, spaces_manager.space_owner)
+        def _automation_model_known(model_id: str) -> bool | None:
+            # 目录快照已加载时校验平台模型存在性；自定义模型按本机启用行校验
+            if model_id.startswith(BYOK_MODEL_PREFIX):
+                configured = configured_custom_models()
+                if configured is None:
+                    return None
+                row = configured[0].get(model_id.removeprefix(BYOK_MODEL_PREFIX))
+                return row is not None and row.enabled
+            return level_catalog.knows(model_id)
+
+        automation_service = AutomationService(
+            account_dir, spaces_manager.space_owner, model_checker=_automation_model_known
+        )
         status_notifier = TerminalStatusNotifier()
 
         def _on_terminal() -> None:

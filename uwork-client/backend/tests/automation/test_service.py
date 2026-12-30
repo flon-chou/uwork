@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 
-from uwork_kernel.automation import store
+from uwork_kernel.automation import records, store
 from uwork_kernel.automation.errors import (
     AUTOMATION_RERUN_CONFLICT,
     AUTOMATION_SCHEDULE_INVALID,
@@ -42,7 +42,10 @@ def _create(
 
 def _occurrences(account_dir: Path, task_id: str) -> list[store.OccurrenceRow]:
     with connect_db(account_dir / "platform.db") as conn:
-        return store.list_occurrences(conn, task_id, limit=200, offset=0)
+        rows, _, _ = records.list_occurrences(
+            conn, task_id=task_id, status=None, limit=200, before=None
+        )
+        return rows
 
 
 def _audit(account_dir: Path) -> list[tuple[str, str]]:
@@ -243,6 +246,11 @@ def _force_past_once(
             next_due_at=None,
             once_consumed_at=None,
             updated_at=iso_utc(past),
+            model_id=row.model_id,
+            expires_at=row.expires_at,
+            output_mode=row.output_mode,
+            merged_session_id=row.merged_session_id,
+            unattended=row.unattended,
         )
     return row.id
 
@@ -305,7 +313,6 @@ def test_unknown_task_is_not_found(service: AutomationService) -> None:
         lambda: service.update_task("missing", name="x"),
         lambda: service.delete_task("missing", confirm=True),
         lambda: service.rerun("missing", occurrence_id="x", idempotency_id="y"),
-        lambda: service.list_occurrences("missing"),
     )
     for call in calls:
         with pytest.raises(AutomationError) as excinfo:
@@ -337,7 +344,7 @@ def test_tombstone_hides_task_but_keeps_history(
     assert service.list_tasks() == []
     archived = service.list_tasks(include_deleted=True)
     assert [item.id for item in archived] == [row.id]
-    rows, total = service.list_occurrences(row.id)
+    rows, total, _ = service.list_occurrences(task_id=row.id)
     assert total == 1
     assert rows[0].status == "missed"
     events = _audit(account_dir)
@@ -365,16 +372,25 @@ def test_occurrences_are_listed_newest_first_with_paging(
                 created_at=planned,
             )
 
-    rows, total = service.list_occurrences(row.id)
+    rows, total, cursor = service.list_occurrences(task_id=row.id, limit=2)
     assert total == 3
     assert [item.planned_at for item in rows] == [
         "2026-12-03T01:00:00+00:00",
         "2026-12-02T01:00:00+00:00",
-        "2026-12-01T01:00:00+00:00",
     ]
-    page, _ = service.list_occurrences(row.id, limit=1, offset=1)
-    assert [item.planned_at for item in page] == ["2026-12-02T01:00:00+00:00"]
-    assert len(service.list_occurrences(row.id, limit=999)[0]) == 3
+    assert cursor is not None
+    assert rows[0].task_name == row.name
+    assert rows[0].task_deleted is False
+    page, total_page, tail = service.list_occurrences(
+        task_id=row.id, limit=2, before=cursor
+    )
+    assert [item.planned_at for item in page] == ["2026-12-01T01:00:00+00:00"]
+    assert total_page == 3
+    assert tail is None
+    assert len(service.list_occurrences(task_id=row.id, limit=999)[0]) == 3
+    assert service.list_occurrences(status="done")[0] == []
+    with pytest.raises(AutomationError):
+        service.list_occurrences(task_id=row.id, before="not-a-cursor")
 
 
 def test_rerun_creates_one_pending_per_intent(
@@ -392,7 +408,7 @@ def test_rerun_creates_one_pending_per_intent(
     assert first.trigger_type == "manual"
     assert first.rerun_of == missed_id
     assert first.definition_snapshot["prompt"] == PROMPT
-    assert service.list_occurrences(task_id)[1] == 2
+    assert service.list_occurrences(task_id=task_id)[1] == 2
     assert [item.status for item in _occurrences(account_dir, task_id)] == [
         "pending",
         "missed",

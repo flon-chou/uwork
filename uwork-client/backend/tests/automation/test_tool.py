@@ -99,6 +99,32 @@ def test_tool_creates_task_with_conversation_source(
     assert PROMPT not in payloads[0]
 
 
+def test_tool_passes_optional_fields(
+    service: AutomationService, space_id: str
+) -> None:
+    tool = CreateAutomationTask(service=service, default_space_id=space_id)
+    expires = "2027-01-31T16:00:00+00:00"
+    chunk = _call(
+        tool,
+        name="整理下载文件夹",
+        prompt=PROMPT,
+        schedule=CALENDAR,
+        model_id="minimax/MiniMax-M4",
+        expires_at=expires,
+        output_mode="merged",
+        unattended=False,
+    )
+
+    assert chunk.state is ToolResultState.SUCCESS
+    row = service.list_tasks()[0]
+    assert row.model_id == "minimax/MiniMax-M4"
+    assert row.expires_at == expires
+    assert row.output_mode == "merged"
+    assert row.unattended is False
+    properties = tool.input_schema["properties"]
+    assert {"model_id", "expires_at", "output_mode", "unattended"} <= set(properties)
+
+
 def test_tool_defaults_to_session_bound_space(
     service: AutomationService, account_dir: Path, space_id: str
 ) -> None:

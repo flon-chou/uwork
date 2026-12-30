@@ -10,7 +10,7 @@ from pydantic import BaseModel, ConfigDict
 
 from uwork_kernel.automation.errors import STATUS_BY_CODE, AutomationError
 from uwork_kernel.automation.schedule_text import schedule_text
-from uwork_kernel.automation.service import AutomationService
+from uwork_kernel.automation.service import UNSET, AutomationService
 from uwork_kernel.automation.store import DefinitionRow, OccurrenceRow
 from uwork_kernel.automation.templates import template_views
 from uwork_kernel.platform.errors import error_to_http
@@ -25,6 +25,10 @@ class CreateTaskRequest(BaseModel):
     space_id: str | None = None
     enabled: bool = True
     source: str = "blank"
+    model_id: str | None = None
+    expires_at: str | None = None
+    output_mode: str | None = None
+    unattended: bool | None = None
 
 
 class UpdateTaskRequest(BaseModel):
@@ -35,6 +39,10 @@ class UpdateTaskRequest(BaseModel):
     schedule: dict[str, Any] | None = None
     space_id: str | None = None
     enabled: bool | None = None
+    model_id: str | None = None
+    expires_at: str | None = None
+    output_mode: str | None = None
+    unattended: bool | None = None
 
 
 class DeleteTaskRequest(BaseModel):
@@ -69,6 +77,10 @@ def definition_view(row: DefinitionRow) -> dict[str, Any]:
         "enabled": row.enabled,
         "revision": row.revision,
         "next_due_at": row.next_due_at,
+        "model_id": row.model_id,
+        "expires_at": row.expires_at,
+        "output_mode": row.output_mode,
+        "unattended": row.unattended,
         "created_at": row.created_at,
         "updated_at": row.updated_at,
     }
@@ -78,6 +90,9 @@ def occurrence_view(row: OccurrenceRow) -> dict[str, Any]:
     """执行记录视图（§10.10）：不返回触发键与指令快照。"""
     return {
         "id": row.id,
+        "task_id": row.task_id,
+        "task_name": row.task_name or "",
+        "task_deleted": row.task_deleted,
         "trigger_type": row.trigger_type,
         "planned_at": row.planned_at,
         "started_at": row.started_at,
@@ -117,12 +132,22 @@ def build_automation_router(service: AutomationService) -> APIRouter:
                     space_id=body.space_id,
                     enabled=body.enabled,
                     source=body.source,
+                    model_id=body.model_id,
+                    expires_at=body.expires_at,
+                    output_mode=body.output_mode or "new_session",
+                    unattended=True if body.unattended is None else body.unattended,
                 )
             )
         )
 
     @router.patch("/v1/automation/tasks/{task_id}")
     def update_task(task_id: str, body: UpdateTaskRequest) -> dict[str, Any]:
+        fields = body.model_fields_set
+
+        def provided(name: str) -> Any:
+            # 出现且为 null＝清除（model_id/expires_at）；未出现＝不变
+            return getattr(body, name) if name in fields else UNSET
+
         return _guard(
             lambda: definition_view(
                 service.update_task(
@@ -132,6 +157,10 @@ def build_automation_router(service: AutomationService) -> APIRouter:
                     schedule=body.schedule,
                     space_id=body.space_id,
                     enabled=body.enabled,
+                    model_id=provided("model_id"),
+                    expires_at=provided("expires_at"),
+                    output_mode=provided("output_mode"),
+                    unattended=provided("unattended"),
                 )
             )
         )
@@ -141,15 +170,21 @@ def build_automation_router(service: AutomationService) -> APIRouter:
         _guard(lambda: service.delete_task(task_id, confirm=body.confirm))
         return Response(status_code=204)
 
-    @router.get("/v1/automation/tasks/{task_id}/occurrences")
+    @router.get("/v1/automation/occurrences")
     def list_occurrences(
-        task_id: str, limit: int = 50, offset: int = 0
+        limit: int = 50,
+        before: str | None = None,
+        task_id: str | None = None,
+        status: str | None = None,
     ) -> dict[str, Any]:
         def call() -> dict[str, Any]:
-            rows, total = service.list_occurrences(task_id, limit=limit, offset=offset)
+            rows, total, next_cursor = service.list_occurrences(
+                task_id=task_id, status=status, limit=limit, before=before
+            )
             return {
                 "occurrences": [occurrence_view(row) for row in rows],
                 "total": total,
+                "next_cursor": next_cursor,
             }
 
         return _guard(call)

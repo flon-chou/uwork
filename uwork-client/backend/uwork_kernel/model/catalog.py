@@ -338,12 +338,21 @@ class ModelLevelCatalog:
 
     def __init__(self) -> None:
         self._levels: dict[str, list[str] | None] = {}
+        self._ids: set[str] | None = None
 
     def remember(self, rows: list[dict[str, Any]] | None) -> None:
         self._levels.clear()
+        self._ids = set()
         for row in rows or []:
             if isinstance(row, dict) and isinstance(row.get("model_id"), str):
                 self._levels[row["model_id"]] = normalize_levels(row.get("thinking_levels"))
+                self._ids.add(row["model_id"])
+
+    def knows(self, model_id: str) -> bool | None:
+        """目录快照是否包含该平台模型；快照尚未加载（None）时不判。"""
+        if self._ids is None:
+            return None
+        return model_id in self._ids
 
     def platform_level_map_for(self, model_id: str) -> dict[str, dict[str, Any]]:
         levels = self._levels.get(model_id)

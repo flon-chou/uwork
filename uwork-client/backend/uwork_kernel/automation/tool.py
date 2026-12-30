@@ -45,6 +45,27 @@ class _CreateParams(ParamsBase):
         default=None, description="工作空间 ID；省略时用当前会话绑定的工作空间。"
     )
     enabled: bool = Field(default=True, description="创建后是否立即启用；缺省启用。")
+    model_id: str | None = Field(
+        default=None, description="模型 ID；省略时沿用账号当前默认模型。"
+    )
+    expires_at: str | None = Field(
+        default=None,
+        description="到期时间（带时区偏移的 ISO8601；到期后不再创建执行）；省略则不到期。",
+    )
+    output_mode: str = Field(
+        default="new_session",
+        description=(
+            "任务输出方式：new_session（独立任务输出，默认）"
+            "或 merged（合并任务输出，写入同一会话）。"
+        ),
+    )
+    unattended: bool = Field(
+        default=True,
+        description=(
+            "执行授权：true（默认）无人值守自动放行工作目录内写入；"
+            "false 沿用账号默认权限档。"
+        ),
+    )
 
 
 def _chunk(
@@ -101,6 +122,10 @@ class CreateAutomationTask(ToolBase):
         schedule: dict[str, Any] | None = None,
         space_id: str | None = None,
         enabled: bool = True,
+        model_id: str | None = None,
+        expires_at: str | None = None,
+        output_mode: str = "new_session",
+        unattended: bool = True,
     ) -> ToolChunk:
         try:
             row = self._service.create_task(
@@ -110,6 +135,10 @@ class CreateAutomationTask(ToolBase):
                 space_id=space_id or self._default_space_id,
                 enabled=enabled,
                 source="conversation",
+                model_id=model_id,
+                expires_at=expires_at,
+                output_mode=output_mode,
+                unattended=unattended,
             )
         except AutomationError as exc:
             return _chunk(f"创建失败：{exc.message}", ToolResultState.ERROR)

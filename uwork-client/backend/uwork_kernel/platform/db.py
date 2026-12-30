@@ -36,6 +36,8 @@ def assert_local_schema(account_dir: Path) -> None:
             "PRAGMA table_info(business_settle_outbox)")}
         custom_model_columns = {str(r[1]) for r in conn.execute(
             "PRAGMA table_info(business_custom_model)")}
+        automation_columns = {str(r[1]) for r in conn.execute(
+            "PRAGMA table_info(business_automation_task_definition)")}
         tables = {str(r[0]) for r in conn.execute(
             "SELECT name FROM sqlite_master WHERE type='table'")}
     missing = (
@@ -48,6 +50,10 @@ def assert_local_schema(account_dir: Path) -> None:
         {"round_kind"} - outbox_columns
     ) | (
         {"purpose", "dimensions"} - custom_model_columns
+    ) | (
+        # 定时任务定义域 2026-12-30 增列（§2.7.2）：缺失即不兼容，不自动迁移
+        {"model_id", "expires_at", "output_mode", "merged_session_id", "unattended"}
+        - automation_columns
     )
     # 能力启停本机真源表（§3.11.1）与知识库本地两表（data-model §2.7.2，2026-12-25）：
     # 缺失即不兼容，不自动补表

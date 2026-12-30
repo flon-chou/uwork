@@ -298,6 +298,11 @@ CREATE TABLE business_automation_task_definition (   -- P1
   once_consumed_at TEXT,                 -- once 已产生 pending 或 missed，永不自动重触
   prompt TEXT NOT NULL,
   enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0,1)),
+  model_id TEXT,                         -- 2026-12-30 定义域扩展：空＝沿用账号当前默认模型
+  expires_at TEXT,                       -- 到期日期（当天结束后失效，存次日 00:00 本地时区对应 UTC）；空＝不到期
+  output_mode TEXT NOT NULL DEFAULT 'new_session' CHECK (output_mode IN ('new_session','merged')),
+  merged_session_id TEXT,                -- 合并输出模式的任务会话（首次执行写入；改空间或改回独立清空）
+  unattended INTEGER NOT NULL DEFAULT 1 CHECK (unattended IN (0,1)), -- 执行授权：1＝无人值守自动放行；0＝沿用账号默认权限档
   deleted_at TEXT,                       -- 2026-11-07 设计轮增补（US-CLI-65，用户已确认）：墓碑软删，删除任务后历史执行记录保留可查
   created_at TEXT NOT NULL, updated_at TEXT NOT NULL
 );

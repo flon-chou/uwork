@@ -17,7 +17,8 @@ _ID_LENGTH = 12
 _DEFINITION_COLUMNS = (
     "id, space_id, name, schedule_json, revision, schedule_effective_at,"
     " reconciled_through_at, next_due_at, once_consumed_at, prompt, enabled,"
-    " deleted_at, created_at, updated_at"
+    " deleted_at, created_at, updated_at, model_id, expires_at, output_mode,"
+    " merged_session_id, unattended"
 )
 _OCCURRENCE_COLUMNS = (
     "id, task_id, definition_revision, trigger_key, trigger_type, planned_at,"
@@ -42,6 +43,11 @@ class DefinitionRow:
     deleted_at: str | None
     created_at: str
     updated_at: str
+    model_id: str | None
+    expires_at: str | None
+    output_mode: str
+    merged_session_id: str | None
+    unattended: bool
 
 
 @dataclass(frozen=True)
@@ -63,6 +69,9 @@ class OccurrenceRow:
     finished_at: str | None
     report: dict[str, Any] | None
     created_at: str
+    # 全局执行记录列表连带的任务信息（单条查询不填）
+    task_name: str | None = None
+    task_deleted: bool = False
 
 
 def new_id() -> str:
@@ -85,6 +94,11 @@ def _definition(row: tuple[Any, ...]) -> DefinitionRow:
         deleted_at=None if row[11] is None else str(row[11]),
         created_at=str(row[12]),
         updated_at=str(row[13]),
+        model_id=None if row[14] is None else str(row[14]),
+        expires_at=None if row[15] is None else str(row[15]),
+        output_mode=str(row[16]),
+        merged_session_id=None if row[17] is None else str(row[17]),
+        unattended=bool(int(row[18])),
     )
 
 
@@ -130,14 +144,19 @@ def insert_definition(
     reconciled_through_at: str,
     next_due_at: str | None,
     created_at: str,
+    model_id: str | None = None,
+    expires_at: str | None = None,
+    output_mode: str = "new_session",
+    unattended: bool = True,
 ) -> DefinitionRow:
     task_id = new_id()
     conn.execute(
         "INSERT INTO business_automation_task_definition"
         " (id, space_id, name, schedule_json, revision, schedule_effective_at,"
         "  reconciled_through_at, next_due_at, once_consumed_at, prompt, enabled,"
-        "  deleted_at, created_at, updated_at)"
-        " VALUES (?, ?, ?, ?, 1, ?, ?, ?, NULL, ?, ?, NULL, ?, ?)",
+        "  deleted_at, created_at, updated_at, model_id, expires_at, output_mode,"
+        "  merged_session_id, unattended)"
+        " VALUES (?, ?, ?, ?, 1, ?, ?, ?, NULL, ?, ?, NULL, ?, ?, ?, ?, ?, NULL, ?)",
         (
             task_id,
             space_id,
@@ -150,6 +169,10 @@ def insert_definition(
             1 if enabled else 0,
             created_at,
             created_at,
+            model_id,
+            expires_at,
+            output_mode,
+            1 if unattended else 0,
         ),
     )
     return _load_definition(conn, task_id)
@@ -197,11 +220,17 @@ def update_definition(
     next_due_at: str | None,
     once_consumed_at: str | None,
     updated_at: str,
+    model_id: str | None,
+    expires_at: str | None,
+    output_mode: str,
+    merged_session_id: str | None,
+    unattended: bool,
 ) -> DefinitionRow:
     conn.execute(
         "UPDATE business_automation_task_definition SET name=?, prompt=?,"
         " schedule_json=?, space_id=?, enabled=?, revision=?, schedule_effective_at=?,"
-        " reconciled_through_at=?, next_due_at=?, once_consumed_at=?, updated_at=?"
+        " reconciled_through_at=?, next_due_at=?, once_consumed_at=?, updated_at=?,"
+        " model_id=?, expires_at=?, output_mode=?, merged_session_id=?, unattended=?"
         " WHERE id=?",
         (
             name,
@@ -215,6 +244,11 @@ def update_definition(
             next_due_at,
             once_consumed_at,
             updated_at,
+            model_id,
+            expires_at,
+            output_mode,
+            merged_session_id,
+            1 if unattended else 0,
             task_id,
         ),
     )
@@ -325,26 +359,6 @@ def occurrence_exists(
         (task_id, trigger_key),
     ).fetchone()
     return row is not None
-
-
-def list_occurrences(
-    conn: sqlite3.Connection, task_id: str, *, limit: int, offset: int
-) -> list[OccurrenceRow]:
-    rows = conn.execute(
-        f"SELECT {_OCCURRENCE_COLUMNS} FROM business_automation_task_occurrence"
-        " WHERE task_id=? ORDER BY planned_at DESC, created_at DESC, id DESC"
-        " LIMIT ? OFFSET ?",
-        (task_id, limit, offset),
-    ).fetchall()
-    return [_occurrence(row) for row in rows]
-
-
-def count_occurrences(conn: sqlite3.Connection, task_id: str) -> int:
-    (count,) = conn.execute(
-        "SELECT COUNT(*) FROM business_automation_task_occurrence WHERE task_id=?",
-        (task_id,),
-    ).fetchone() or (0,)
-    return int(count)
 
 
 def scheduled_points(

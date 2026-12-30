@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from uwork_kernel.automation import reconcile as reconciliation
-from uwork_kernel.automation import store
+from uwork_kernel.automation import records, store
 from uwork_kernel.automation.schedule import iso_utc
 from uwork_kernel.platform.db import tx_db
 
@@ -60,7 +60,9 @@ def _scheduled(
 
 
 def _missed(conn: sqlite3.Connection, task_id: str) -> list[store.OccurrenceRow]:
-    rows = store.list_occurrences(conn, task_id, limit=200, offset=0)
+    rows, _, _ = records.list_occurrences(
+        conn, task_id=task_id, status=None, limit=200, before=None
+    )
     return [row for row in rows if row.status == "missed"]
 
 
@@ -197,7 +199,9 @@ def test_disabled_only_advances_watermark(account_dir: Path, space_id: str) -> N
     with tx_db(account_dir / "platform.db") as conn:
         definition = _definition(conn, space_id, enabled=False)
         reconciliation.reconcile(conn, definition, now=NOW)
-        rows = store.list_occurrences(conn, definition.id, limit=200, offset=0)
+        rows, _, _ = records.list_occurrences(
+            conn, task_id=definition.id, status=None, limit=200, before=None
+        )
         updated = store.load_definition(conn, definition.id)
 
     assert rows == []
@@ -210,7 +214,9 @@ def test_watermark_never_moves_backwards(account_dir: Path, space_id: str) -> No
     with tx_db(account_dir / "platform.db") as conn:
         definition = _definition(conn, space_id, watermark=NOW)
         reconciliation.reconcile(conn, definition, now=EFFECTIVE)
-        rows = store.list_occurrences(conn, definition.id, limit=200, offset=0)
+        rows, _, _ = records.list_occurrences(
+            conn, task_id=definition.id, status=None, limit=200, before=None
+        )
         updated = store.load_definition(conn, definition.id)
 
     assert rows == []
@@ -226,7 +232,9 @@ def test_once_consumed_after_missed(account_dir: Path, space_id: str) -> None:
         updated = store.load_definition(conn, definition.id)
         assert updated is not None
         reconciliation.reconcile(conn, updated, now=NOW + timedelta(days=1))
-        after = store.list_occurrences(conn, definition.id, limit=200, offset=0)
+        after, _, _ = records.list_occurrences(
+            conn, task_id=definition.id, status=None, limit=200, before=None
+        )
 
     assert len(rows) == 1
     assert updated.once_consumed_at == iso_utc(NOW)
@@ -242,7 +250,9 @@ def test_once_covered_by_scheduled_marks_consumed(
         definition = _definition(conn, space_id, schedule=ONCE)
         _scheduled(conn, definition, moment)
         reconciliation.reconcile(conn, definition, now=NOW)
-        rows = store.list_occurrences(conn, definition.id, limit=200, offset=0)
+        rows, _, _ = records.list_occurrences(
+            conn, task_id=definition.id, status=None, limit=200, before=None
+        )
         updated = store.load_definition(conn, definition.id)
 
     assert [row.status for row in rows] == ["pending"]

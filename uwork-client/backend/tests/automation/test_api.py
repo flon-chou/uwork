@@ -27,11 +27,18 @@ DEFINITION_FIELDS = {
     "enabled",
     "revision",
     "next_due_at",
+    "model_id",
+    "expires_at",
+    "output_mode",
+    "unattended",
     "created_at",
     "updated_at",
 }
 OCCURRENCE_FIELDS = {
     "id",
+    "task_id",
+    "task_name",
+    "task_deleted",
     "trigger_type",
     "planned_at",
     "started_at",
@@ -179,27 +186,41 @@ def test_occurrence_view_omits_internal_columns(
             )
 
     response = _request(
-        service, "GET", f"/v1/automation/tasks/{view['id']}/occurrences"
+        service, "GET", "/v1/automation/occurrences", params={"task_id": view["id"]}
     )
     body = response.json()
     assert body["total"] == 2
+    assert body["next_cursor"] is None
     assert set(body["occurrences"][0]) == OCCURRENCE_FIELDS
     assert [item["planned_at"] for item in body["occurrences"]] == [
         "2026-12-02T01:00:00+00:00",
         "2026-12-01T01:00:00+00:00",
     ]
+    assert body["occurrences"][0]["task_name"] == view["name"]
+    assert body["occurrences"][0]["task_deleted"] is False
     assert all(item["report"] is None for item in body["occurrences"])
     assert PROMPT not in response.text
 
+    first = _request(
+        service,
+        "GET",
+        "/v1/automation/occurrences",
+        params={"task_id": view["id"], "limit": 1},
+    ).json()
+    assert [item["planned_at"] for item in first["occurrences"]] == [
+        "2026-12-02T01:00:00+00:00"
+    ]
+    assert first["next_cursor"] is not None
     page = _request(
         service,
         "GET",
-        f"/v1/automation/tasks/{view['id']}/occurrences",
-        params={"limit": 1, "offset": 1},
+        "/v1/automation/occurrences",
+        params={"task_id": view["id"], "limit": 1, "before": first["next_cursor"]},
     ).json()
     assert [item["planned_at"] for item in page["occurrences"]] == [
         "2026-12-01T01:00:00+00:00"
     ]
+    assert page["next_cursor"] is None
 
 
 def test_rerun_endpoint_is_idempotent_and_guards_conflicts(
@@ -214,7 +235,7 @@ def test_rerun_endpoint_is_idempotent_and_guards_conflicts(
         service, "PATCH", f"/v1/automation/tasks/{view['id']}", json={"name": "对账"}
     )
     occurrences = _request(
-        service, "GET", f"/v1/automation/tasks/{view['id']}/occurrences"
+        service, "GET", "/v1/automation/occurrences", params={"task_id": view["id"]}
     ).json()["occurrences"]
     missed = [item for item in occurrences if item["status"] == "missed"][0]
 
@@ -250,9 +271,23 @@ def test_templates_endpoint_returns_catalog(service: AutomationService) -> None:
 def test_error_bodies_carry_registered_codes(
     service: AutomationService, space_id: str
 ) -> None:
-    missing = _request(service, "GET", "/v1/automation/tasks/missing/occurrences")
+    missing = _request(
+        service, "PATCH", "/v1/automation/tasks/missing", json={"name": "x"}
+    )
     assert missing.status_code == 404
     assert missing.json()["detail"]["code"] == "AUTOMATION_TASK_NOT_FOUND"
+
+    bad_cursor = _request(
+        service, "GET", "/v1/automation/occurrences", params={"before": "not-a-cursor"}
+    )
+    assert bad_cursor.status_code == 422
+    assert bad_cursor.json()["detail"]["code"] == "AUTOMATION_TASK_INVALID"
+
+    bad_status = _request(
+        service, "GET", "/v1/automation/occurrences", params={"status": "unknown"}
+    )
+    assert bad_status.status_code == 422
+    assert bad_status.json()["detail"]["code"] == "AUTOMATION_TASK_INVALID"
 
     bad_schedule = _request(
         service,

@@ -28,6 +28,10 @@ def _snapshot(definition: DefinitionRow) -> dict[str, Any]:
         "prompt": definition.prompt,
         "schedule": definition.schedule,
         "space_id": definition.space_id,
+        "model_id": definition.model_id,
+        "expires_at": definition.expires_at,
+        "output_mode": definition.output_mode,
+        "unattended": definition.unattended,
     }
 
 
@@ -40,7 +44,11 @@ def _next_due(
     if once_consumed_at is not None or not definition.enabled:
         return None
     moment = next_due_moment(definition.schedule, effective_at, now)
-    return None if moment is None else iso_utc(moment)
+    if moment is None:
+        return None
+    if definition.expires_at is not None and moment >= parse_moment(definition.expires_at):
+        return None
+    return iso_utc(moment)
 
 
 def reconcile(
@@ -55,6 +63,12 @@ def reconcile(
     watermark = parse_moment(definition.reconciled_through_at)
     if now <= watermark:
         return definition.once_consumed_at
+    # 到期后不再登记任何发生：窗口上界截断到 expires_at（§10.2/§10.6）
+    window_end = now
+    if definition.expires_at is not None:
+        expires = parse_moment(definition.expires_at)
+        if expires < window_end:
+            window_end = expires
     effective_at = parse_moment(definition.schedule_effective_at)
     scheduled = {
         parse_moment(point)
@@ -66,7 +80,7 @@ def reconcile(
     ]
     runs: list[tuple[datetime, datetime, int]] = []
     covered_by_scheduled = False
-    if definition.enabled:
+    if definition.enabled and window_end > watermark:
         kind = definition.schedule.get("type")
         if kind in ("interval", "calendar"):
             excluded: list[tuple[datetime, datetime]] = [
@@ -75,16 +89,18 @@ def reconcile(
             ]
             runs = (
                 interval_runs(
-                    definition.schedule, effective_at, watermark, now, excluded
+                    definition.schedule, effective_at, watermark, window_end, excluded
                 )
                 if kind == "interval"
                 else calendar_runs(
-                    definition.schedule, effective_at, watermark, now, excluded
+                    definition.schedule, effective_at, watermark, window_end, excluded
                 )
             )
         else:
             current: tuple[datetime, datetime, int] | None = None
-            for point in due_points(definition.schedule, effective_at, watermark, now):
+            for point in due_points(
+                definition.schedule, effective_at, watermark, window_end
+            ):
                 if point in scheduled:
                     covered_by_scheduled = True
                 elif not any(start <= point <= end for start, end in intervals):

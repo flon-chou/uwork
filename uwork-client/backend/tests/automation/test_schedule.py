@@ -57,6 +57,15 @@ def test_once_rejects_unusable_time(at: str) -> None:
     _assert_invalid({"type": "once", "at": at})
 
 
+def test_once_without_future_check_normalizes_elapsed_time() -> None:
+    payload = {"type": "once", "at": "2026-12-01T00:00:00+08:00"}
+    assert normalize_schedule(payload, now=NOW, check_future_once=False) == {
+        "type": "once",
+        "at": "2026-11-30T16:00:00+00:00",
+    }
+    _assert_invalid(payload)
+
+
 def test_interval_requires_positive_integer() -> None:
     assert normalize_schedule({"type": "interval", "every_seconds": 3600}, now=NOW) == {
         "type": "interval",

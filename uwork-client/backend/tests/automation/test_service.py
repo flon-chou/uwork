@@ -261,6 +261,32 @@ def test_rename_does_not_retrigger_consumed_once(
     assert len(_occurrences(account_dir, task_id)) == 1
 
 
+def test_edit_elapsed_once_accepts_unchanged_schedule(
+    service: AutomationService, space_id: str, account_dir: Path
+) -> None:
+    task_id = _force_past_once(service, space_id, account_dir)
+    stored = service.list_tasks()[0]
+
+    updated = service.update_task(task_id, name="改名一次", schedule=stored.schedule)
+
+    assert updated.schedule == stored.schedule
+    assert updated.name == "改名一次"
+    assert updated.once_consumed_at is not None
+    assert updated.next_due_at is None
+    assert [row.status for row in _occurrences(account_dir, task_id)] == ["missed"]
+
+
+def test_edit_elapsed_once_rejects_changed_past_time(
+    service: AutomationService, space_id: str, account_dir: Path
+) -> None:
+    task_id = _force_past_once(service, space_id, account_dir)
+    past = iso_utc(datetime.now(UTC) - timedelta(hours=1))
+
+    with pytest.raises(AutomationError) as excinfo:
+        service.update_task(task_id, schedule={"type": "once", "at": past})
+    assert excinfo.value.code == AUTOMATION_SCHEDULE_INVALID
+
+
 def test_schedule_change_resets_once_consumption(
     service: AutomationService, space_id: str, account_dir: Path
 ) -> None:

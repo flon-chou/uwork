@@ -62,6 +62,22 @@ def _require_task(conn: sqlite3.Connection, task_id: str) -> DefinitionRow:
     return row
 
 
+def _schedule_change(
+    schedule: object, current: dict[str, Any], now: datetime
+) -> dict[str, Any] | None:
+    """编辑的计划变更；与原样回传的既有计划相同则不视为变更。
+
+    已过点的单次任务只改名称时客户端会原样回传原计划，先结构规范化再比较，
+    相同就不重跑「单次执行时间必须晚于当前时刻」校验（§10.6 改名不重触）。
+    """
+    if schedule is None:
+        return None
+    candidate = normalize_schedule(schedule, now=now, check_future_once=False)
+    if candidate == current:
+        return None
+    return normalize_schedule(schedule, now=now)
+
+
 class AutomationService:
     """定义域编排；空间归属由调用方注入（装配层传 spaces_manager.space_owner）。"""
 
@@ -151,11 +167,11 @@ class AutomationService:
         clean_name = None if name is None else _require_text(name, "任务名称")
         clean_prompt = None if prompt is None else _require_text(prompt, "任务指令")
         clean_space = None if space_id is None else self._require_space(space_id)
-        new_schedule = None if schedule is None else normalize_schedule(schedule)
         now = datetime.now(UTC)
         moment = iso_utc(now)
         with tx_db(self._db_path) as conn:
             current = _require_task(conn, task_id)
+            new_schedule = _schedule_change(schedule, current.schedule, now)
             # 先按旧 revision 对账至变更时刻，再落新 revision（§10.6）
             consumed = reconciliation.reconcile(conn, current, now=now)
             target_schedule = current.schedule if new_schedule is None else new_schedule

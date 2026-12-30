@@ -74,13 +74,21 @@ def resolve_timezone(value: object) -> ZoneInfo:
         raise _invalid("时区设置无效") from exc
 
 
-def normalize_schedule(raw: object, *, now: datetime | None = None) -> dict[str, Any]:
-    """校验并规范化三型计划：时区缺省补齐、once 落 UTC、间隔取正整数秒。"""
+def normalize_schedule(
+    raw: object, *, now: datetime | None = None, check_future_once: bool = True
+) -> dict[str, Any]:
+    """校验并规范化三型计划：时区缺省补齐、once 落 UTC、间隔取正整数秒。
+
+    check_future_once=False 只做结构规范化：编辑时先与原计划比较，原样回传已过点的
+    单次计划不算计划变更，不能因用户没碰运行时间而拒绝保存。
+    """
     if not isinstance(raw, Mapping):
         raise _invalid("须提供运行时间设置")
     kind = raw.get("type")
     if kind == "once":
-        return _normalize_once(raw, now=now or datetime.now(UTC))
+        return _normalize_once(
+            raw, now=now or datetime.now(UTC), check_future=check_future_once
+        )
     if kind == "interval":
         return _normalize_interval(raw)
     if kind == "calendar":
@@ -88,12 +96,14 @@ def normalize_schedule(raw: object, *, now: datetime | None = None) -> dict[str,
     raise _invalid("运行方式必须是单次、间隔或日历")
 
 
-def _normalize_once(raw: Mapping[Any, Any], *, now: datetime) -> dict[str, Any]:
+def _normalize_once(
+    raw: Mapping[Any, Any], *, now: datetime, check_future: bool = True
+) -> dict[str, Any]:
     at = raw.get("at")
     if not isinstance(at, str) or not at.strip():
         raise _invalid("单次运行须提供执行时间")
     moment = parse_moment(at, require_offset=True)
-    if moment <= now:
+    if check_future and moment <= now:
         # 水位＝创建时刻：早于水位的单次点会被判为已覆盖而静默丢弃，故直接拒绝
         raise _invalid("单次执行时间必须晚于当前时刻")
     return {"type": "once", "at": iso_utc(moment)}

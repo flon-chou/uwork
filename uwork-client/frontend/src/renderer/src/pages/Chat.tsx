@@ -240,7 +240,9 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
   } | null>(null);
   /** 进入编辑前的选中附件（取消编辑时恢复）。 */
   const preEditAttachmentsRef = useRef<AttachmentView[] | null>(null);
-    const prevOwnerKeyRef = useRef<string | null>(null);
+  const prevOwnerKeyRef = useRef<string | null>(null);
+  /** 最近一次应用路由草稿上下文（draftText 等）的 location.key。 */
+  const routeDraftAppliedRef = useRef<string | null>(null);
   const prevAccountRef = useRef<string | null | undefined>(undefined);
   /** 编辑重发受理中（横幅「正在恢复编辑」立即可见；请求期间不乐观截断）。 */
   const [editBusy, setEditBusy] = useState(false);
@@ -351,6 +353,7 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
     const draft = (location.state ?? {}) as DraftContext;
     setSpaceId(typeof draft.spaceId === "string" ? draft.spaceId : null);
     setDraftContextModel(typeof draft.modelId === "string" ? draft.modelId : null);
+    routeDraftAppliedRef.current = location.key;
     setValue(typeof draft.draftText === "string" ? draft.draftText : "");
     setEditTarget(null);
   }, [location.key, sessionId]);
@@ -433,6 +436,18 @@ export function Chat({ chat }: { chat: UseActiveChatApi }) {
     }
     prevOwnerKeyRef.current = ownerKey;
     if (ownerKey === null) return;
+    const routeDraft = (location.state ?? {}) as DraftContext;
+    const routeDraftText = routeDraftAppliedRef.current === location.key
+      && typeof routeDraft.draftText === "string"
+      ? routeDraft.draftText
+      : null;
+    if (routeDraftText !== null) {
+      // 路由带入的预填引导语（如「在会话中创建」）优先于草稿记忆，挂载时不被空草稿覆盖
+      setParts([{ type: "text", text: routeDraftText }]);
+      setAttachments([]);
+      setResetKey((key) => key + 1);
+      return;
+    }
     const accountSlot = accountId === null ? undefined : draftMemory.get(`account:${accountId}`);
     const saved = draftMemory.get(ownerKey)
       ?? (activeOwner?.owner_type === "draft" ? accountSlot : undefined);

@@ -263,11 +263,19 @@ describe("扩展能力发现页", () => {
       /\.uw-market-card-action-icon\.ant-btn\s*\{[^}]*width:\s*var\(--uw-market-card-action-size\)/s,
     );
     expect(recipes).toMatch(
-      /\.uw-cap-row-icon\s*\{[^}]*align-self:\s*stretch[^}]*aspect-ratio:\s*1 \/ 1/s,
+      /\.uw-cap-row-icon\s*\{[^}]*width:\s*var\(--uw-market-row-icon-size\)/s,
+    );
+    expect(recipes).toMatch(
+      /\.uw-cap-row-icon\s*\{[^}]*height:\s*var\(--uw-market-row-icon-size\)/s,
     );
     expect(recipes).toMatch(
       /\.uw-cap-row-icon > \.uw-market-card-icon\s*\{[^}]*height:\s*100%/s,
     );
+    const tokens = readFileSync(
+      path.join(process.cwd(), "src/renderer/src/theme/tokens.css"),
+      "utf8",
+    );
+    expect(tokens).toMatch(/--uw-market-row-icon-size:\s*calc\(/);
   });
 
   it("组织未授权：安装按钮为禁用态右上角图标按钮", async () => {

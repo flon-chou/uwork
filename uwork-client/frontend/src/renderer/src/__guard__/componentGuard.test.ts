@@ -42,4 +42,9 @@ describe("组件用法零回退", () => {
     const files = sourceFiles(path.join(root, "components/models"));
     expect(files.filter((file) => /<select\b|type=["']range["']/.test(readFileSync(file, "utf8")))).toEqual([]);
   });
+
+  it("日期与时间选择统一经 AntD Picker，不使用原生日期时间输入", () => {
+    const files = sourceFiles(root);
+    expect(files.filter((file) => /<input\b[^>]*\btype=["'](?:date|time|datetime-local|month|week)["']/s.test(readFileSync(file, "utf8")))).toEqual([]);
+  });
 });

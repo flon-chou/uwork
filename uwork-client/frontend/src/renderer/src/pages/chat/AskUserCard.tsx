@@ -14,7 +14,7 @@
 */
 
 import { useEffect, useRef, useState } from "react";
-import { Button, Typography } from "antd";
+import { Button, Input, Typography } from "antd";
 import { QuestionCircleOutlined } from "@ant-design/icons";
 import { IconChevronLeft, IconChevronRight } from "../../components/ui/ChevronIcon";
 import type { AskBlock, AskQuestion } from "./model";
@@ -219,7 +219,7 @@ export function AskUserCard({
             });
           })()}
         </div>
-        <input
+        <Input
           className="uw-askuser-other"
           aria-label={`其他（自由作答）：${entry.question.question}`}
           placeholder="其他…（自由作答）"

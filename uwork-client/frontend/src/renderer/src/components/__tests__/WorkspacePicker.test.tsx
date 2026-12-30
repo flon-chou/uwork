@@ -191,6 +191,24 @@ describe("WorkspacePicker", () => {
     expect(rename).toHaveFocus();
   });
 
+  it("allowNone=false 时不提供不指定项，禁用原因作为悬停说明", async () => {
+    renderPicker({
+      allowNone: false,
+      spaces: [
+        ...spaces,
+        {
+          id: "sp-archived", name: "旧项目（已归档）", icon: null, color: null,
+          updated_at: "", folderPath: null, folderAvailable: false,
+          disabledReason: "原工作空间已归档，保存保持不变",
+        },
+      ],
+    });
+    const dialog = await openPicker();
+    expect(within(dialog).queryByRole("option", { name: /不指定工作空间/ })).toBeNull();
+    expect(within(dialog).getByRole("option", { name: /旧项目（已归档）/ }))
+      .toHaveAttribute("title", "原工作空间已归档，保存保持不变");
+  });
+
   it("新建成功后刷新并选中新空间", async () => {
     const { onCreated, onChange } = renderPicker();
     const dialog = await openPicker();

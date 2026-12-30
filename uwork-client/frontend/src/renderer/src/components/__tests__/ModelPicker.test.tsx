@@ -210,6 +210,30 @@ describe("ModelPicker", () => {
     expect(screen.getByRole("radio", { name: "自定义" })).toBeChecked();
   });
 
+  it("提供 defaultOptionLabel 时回显并可回选账号默认模型", async () => {
+    function Harness() {
+      const [value, setValue] = useState("");
+      return (
+        <ModelPicker
+          models={[model("p1")]}
+          value={value}
+          onChange={setValue}
+          defaultOptionLabel="账号默认模型"
+        />
+      );
+    }
+    wrapper(<Harness />);
+    const trigger = screen.getByRole("button", { name: "模型" });
+    expect(trigger).toHaveTextContent("账号默认模型");
+    await openPicker();
+    expect(screen.getByRole("option", { name: "账号默认模型" })).toHaveAttribute("aria-selected", "true");
+    await userEvent.click(screen.getByRole("option", { name: "p1" }));
+    expect(trigger).toHaveTextContent("p1");
+    await openPicker();
+    await userEvent.click(screen.getByRole("option", { name: "账号默认模型" }));
+    expect(trigger).toHaveTextContent("账号默认模型");
+  });
+
   it("组织空间不显示自定义页", async () => {
     wrapper(
       <ModelPicker

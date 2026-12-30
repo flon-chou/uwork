@@ -73,6 +73,11 @@
   --uw-market-tab-size: 14px;
   --uw-market-section-title-size: 14px;
   --uw-market-card-action-size: 28px;
+  /* 卡片左侧图标与右侧「标题（24px 行高）＋间距＋简介一行」等高，固定计算避免资产图固有尺寸撑开布局 */
+  --uw-market-row-icon-size: calc(
+    var(--uw-space-6) + var(--uw-space-1)
+    + var(--uw-market-desc-size) * var(--uw-market-desc-line-height)
+  );
   --uw-market-filter-chip-height: 28px;
   --uw-market-filter-chip-radius: 14px;
   --uw-market-filter-chip-size: 13px;

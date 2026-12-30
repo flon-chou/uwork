@@ -86,8 +86,14 @@ describe("ConsumptionTable", () => {
     })));
     expect(screen.getByTestId("search").textContent).toContain("page=1");
     expect(screen.getByTestId("search").textContent).toContain("model=deepseek");
-    await user.type(screen.getByLabelText("开始日期"), "2026-12-01");
-    await user.type(screen.getByLabelText("结束日期"), "2026-12-10");
+    const fromInput = screen.getByLabelText("开始日期");
+    await user.clear(fromInput);
+    await user.type(fromInput, "2026-12-01");
+    await user.keyboard("{Enter}");
+    const toInput = screen.getByLabelText("结束日期");
+    await user.clear(toInput);
+    await user.type(toInput, "2026-12-10");
+    await user.keyboard("{Enter}");
     await waitFor(() => expect(rounds).toHaveBeenLastCalledWith(expect.objectContaining({
       from: new Date(2026, 11, 1, 0, 0, 0, 0).toISOString(),
       to: new Date(2026, 11, 11, 0, 0, 0, 0).toISOString(),

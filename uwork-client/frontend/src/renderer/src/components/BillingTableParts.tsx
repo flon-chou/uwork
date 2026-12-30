@@ -1,5 +1,6 @@
 import { Button, Pagination, Tag, Typography } from "antd";
 import type { ReactNode } from "react";
+import { DatePickerField } from "./ui/DateTimePicker";
 import { ceilCredits } from "../api";
 import { BILLING_PAGE_SIZES, roundPrecisionLabel } from "../billingFilters";
 
@@ -32,26 +33,24 @@ export function BillingFilterBar({
 }) {
   return (
     <div className="uw-billing-filters" role="search" aria-label={ariaLabel}>
-      <label className="uw-billing-field">
+      <span className="uw-billing-field">
         <span>{fromLabel}</span>
-        <input
-          type="date"
-          aria-label={fromAriaLabel}
+        <DatePickerField
+          label={fromAriaLabel}
           className="uw-billing-date"
           value={from ?? ""}
-          onChange={(event) => onFromChange(event.target.value || null)}
+          onChange={(next) => onFromChange(next === "" ? null : next)}
         />
-      </label>
-      <label className="uw-billing-field">
+      </span>
+      <span className="uw-billing-field">
         <span>{toLabel}</span>
-        <input
-          type="date"
-          aria-label={toAriaLabel}
+        <DatePickerField
+          label={toAriaLabel}
           className="uw-billing-date"
           value={to ?? ""}
-          onChange={(event) => onToChange(event.target.value || null)}
+          onChange={(next) => onToChange(next === "" ? null : next)}
         />
-      </label>
+      </span>
       {children}
       <Button onClick={onClear}>清除筛选</Button>
     </div>

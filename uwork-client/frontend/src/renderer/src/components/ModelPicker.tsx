@@ -31,6 +31,8 @@ export interface ModelPickerProps {
   onManage?: () => void;
   /** 显示状态关闭的模型：不出现在下拉列表，当前模型触发器仍回显。 */
   hiddenModelIds?: ReadonlySet<string>;
+  /** 提供后允许选择「账号默认模型」（value 为空串或 null），用于定时任务等非会话场景。 */
+  defaultOptionLabel?: string;
 }
 
 type ModelTab = "platform" | "custom";
@@ -127,6 +129,7 @@ export function ModelPicker({
   space,
   onManage,
   hiddenModelIds,
+  defaultOptionLabel,
 }: ModelPickerProps) {
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
@@ -141,7 +144,9 @@ export function ModelPicker({
   const iconUrlFor = (model: ModelRow) => model.icon_url
     ?? providers.data?.find((item) => item.provider === model.provider)?.icon_url;
   const activeTab: ModelTab = customAllowed ? tab : "platform";
-  const hasSelectable = platform.length > 0 || (custom.length > 0 && customAllowed);
+  const isDefaultValue = defaultOptionLabel !== undefined && (value === null || value === "");
+  const showDefaultOption = defaultOptionLabel !== undefined && activeTab === "platform";
+  const hasSelectable = showDefaultOption || platform.length > 0 || (custom.length > 0 && customAllowed);
   useEffect(() => {
     const offAvailability = registerCommandAvailability(
       "model.picker",
@@ -179,7 +184,7 @@ export function ModelPicker({
       </Button>
     );
   }
-  if (platform.length === 0 && (custom.length === 0 || !customAllowed)) {
+  if (platform.length === 0 && (custom.length === 0 || !customAllowed) && defaultOptionLabel === undefined) {
     return (
       <Button
         size="small"
@@ -196,7 +201,9 @@ export function ModelPicker({
   const rows = hiddenModelIds === undefined || hiddenModelIds.size === 0
     ? allRows
     : allRows.filter((model) => !hiddenModelIds.has(model.model_id));
-  const current = [...platform, ...custom].find((model) => model.model_id === value);
+  const current = isDefaultValue
+    ? undefined
+    : [...platform, ...custom].find((model) => model.model_id === value);
   const choose = (modelId: string) => {
     onChange(modelId);
     setOpen(false);
@@ -241,6 +248,25 @@ export function ModelPicker({
         />
       )}
       <div className="uw-model-panel-list" role="listbox" aria-label="模型列表">
+        {showDefaultOption && defaultOptionLabel !== undefined && (
+          <div
+            role="option"
+            tabIndex={0}
+            aria-selected={isDefaultValue}
+            aria-label={defaultOptionLabel}
+            className={`uw-model-option-row${isDefaultValue ? " is-selected" : ""}`}
+            onClick={() => choose("")}
+            onKeyDown={(event) => {
+              if (event.target !== event.currentTarget) return;
+              if (event.key !== "Enter" && event.key !== " ") return;
+              event.preventDefault();
+              choose("");
+            }}
+          >
+            <span className="uw-model-option-icon" aria-hidden="true" />
+            <span className="uw-model-option-name">{defaultOptionLabel}</span>
+          </div>
+        )}
         {rows.map((model) => {
           const displayName = model.label || model.model_id;
           const isCustom = model.source === "custom";
@@ -282,7 +308,7 @@ export function ModelPicker({
             </div>
           );
         })}
-        {rows.length === 0 && (
+        {rows.length === 0 && !showDefaultOption && (
           <div className="uw-model-panel-empty">
             {activeTab === "custom" && custom.length === 0 ? "还没有自定义模型" : "暂无可用模型"}
           </div>
@@ -343,7 +369,9 @@ export function ModelPicker({
             size={18}
           />
         )}
-        {current?.label ?? value ?? "选择模型"}
+        <span className="uw-model-trigger-label">
+          {isDefaultValue ? defaultOptionLabel : current?.label ?? value ?? "选择模型"}
+        </span>
         <IconChevronDown className="uw-model-trigger-caret" />
       </Button>
     </Popover>

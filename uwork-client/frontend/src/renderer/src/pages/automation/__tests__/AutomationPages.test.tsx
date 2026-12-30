@@ -23,6 +23,13 @@ const ok = (body: Record<string, unknown>) => Promise.resolve({ status: 200, bod
 // antd 对两字中文按钮插入空格（创 建／保 存／取 消／重 试），可访问名按正则匹配
 const button = (label: string) => new RegExp(label.split("").join("\\s*"));
 
+async function fillPicker(input: HTMLElement, value: string) {
+  await userEvent.clear(input);
+  await userEvent.type(input, value);
+  await userEvent.keyboard("{Enter}");
+  await waitFor(() => expect(input).toHaveValue(value));
+}
+
 const task = (overrides: Partial<AutomationTaskView> = {}): AutomationTaskView => ({
   id: "task-1",
   name: "每日公文摘要",
@@ -134,6 +141,16 @@ function stubBridge(options: {
         updated_at: "2026-12-30T00:00:00Z",
       })),
     })),
+    folders: vi.fn(async () => ok({
+      folders: [{
+        id: "folder-1",
+        real_path: "/Users/u/work",
+        alias: null,
+        mode: "readwrite",
+        is_primary: true,
+        available: true,
+      }],
+    })),
   };
   const chat = {
     listSessions: vi.fn(async () => ({
@@ -147,12 +164,26 @@ function stubBridge(options: {
     models: vi.fn(async () => ({
       overlay_available: true,
       models: [
-        { model_id: "minimax/MiniMax-M4", label: "MiniMax-M4", is_available: true },
-        { model_id: "minimax/DeepSeek-Flash", label: "DeepSeek-Flash", is_available: true },
+        { model_id: "minimax/MiniMax-M4", label: "MiniMax-M4", is_available: true, model_purpose: "chat" },
+        { model_id: "minimax/DeepSeek-Flash", label: "DeepSeek-Flash", is_available: true, model_purpose: "chat" },
       ],
     })),
+    preferences: vi.fn(async () => ({
+      status: 200, pref_version: 1, defaults: {}, overrides: {},
+    })),
   };
-  vi.stubGlobal("uwork", { automation: calls, workspace, chat, settings });
+  const billing = {
+    pricing: vi.fn(async () => ok({
+      rate_version: 1,
+      generated_at: "2026-11-01T00:00:00Z",
+      models: [],
+      upcoming: [],
+    })),
+  };
+  const org = {
+    me: vi.fn(async () => ok({ organization: null })),
+  };
+  vi.stubGlobal("uwork", { automation: calls, workspace, chat, settings, billing, org });
   return { calls, workspace, chat, settings };
 }
 
@@ -323,7 +354,7 @@ describe("创建/编辑弹窗（client-ui §128）", () => {
     await userEvent.type(within(dialog).getByLabelText("任务指令"), "请整理本周完成事项。");
     await userEvent.click(within(dialog).getByLabelText("计划时间"));
     await userEvent.click(await screen.findByTitle("工作日"));
-    fireEvent.change(within(dialog).getByLabelText("时间"), { target: { value: "12:30" } });
+    await fillPicker(within(dialog).getByLabelText("时间"), "12:30");
     await userEvent.click(within(dialog).getByRole("button", { name: button("创建") }));
     await waitFor(() => expect(calls.create).toHaveBeenCalledTimes(1));
     const payload = calls.create.mock.calls[0][0];
@@ -370,10 +401,10 @@ describe("创建/编辑弹窗（client-ui §128）", () => {
     await waitFor(() => expect(settings.models).toHaveBeenCalled());
     await userEvent.type(within(dialog).getByLabelText("任务名称"), "选型任务");
     await userEvent.type(within(dialog).getByLabelText("任务指令"), "请对比三个方案。");
-    await userEvent.click(within(dialog).getByLabelText("模型设置"));
-    await userEvent.click(await screen.findByTitle("DeepSeek-Flash"));
+    await userEvent.click(within(dialog).getByRole("button", { name: "模型" }));
+    await userEvent.click(await screen.findByRole("option", { name: "DeepSeek-Flash" }));
     await userEvent.click(within(dialog).getByRole("switch", { name: "设置到期日期" }));
-    fireEvent.change(within(dialog).getByLabelText("到期日期"), { target: { value: "2027-01-31" } });
+    await fillPicker(within(dialog).getByLabelText("到期日期"), "2027-01-31");
     await userEvent.click(within(dialog).getByRole("radio", { name: /合并任务输出/ }));
     await userEvent.click(within(dialog).getByRole("switch", { name: "执行授权" }));
     await userEvent.click(within(dialog).getByRole("button", { name: button("创建") }));
@@ -384,6 +415,80 @@ describe("创建/编辑弹窗（client-ui §128）", () => {
       output_mode: "merged",
       unattended: false,
     });
+  });
+
+  it("弹窗居中、不显示执行位置；计划时间单行且时区独立成行，左侧必填标识与提示图标", async () => {
+    stubBridge();
+    renderPages();
+    const dialog = await openCreateDialog();
+    expect(document.querySelector(".ant-modal-centered")).not.toBeNull();
+    expect(within(dialog).queryByText("执行位置")).toBeNull();
+    expect(within(dialog).queryByText("本地运行")).toBeNull();
+    const mainLabels = Array.from(dialog.querySelectorAll(".uw-automation-main-label"))
+      .map((node) => node.textContent);
+    expect(mainLabels).toEqual(["任务名称*", "任务指令*"]);
+    expect(within(dialog).getByLabelText("任务名称")).toHaveAttribute("aria-required", "true");
+    expect(within(dialog).getByLabelText("任务指令")).toHaveAttribute("aria-required", "true");
+    const row = dialog.querySelector(".uw-automation-plan-row");
+    expect(row).not.toBeNull();
+    expect(row).toContainElement(within(dialog).getByLabelText("计划时间"));
+    const time = within(dialog).getByLabelText("时间");
+    expect(row).toContainElement(time);
+    expect(time.closest(".ant-picker")).not.toBeNull();
+    const zone = within(dialog).getByLabelText("时区");
+    expect(row).not.toContainElement(zone);
+    const zoneRow = dialog.querySelector(".uw-automation-plan-zone-row");
+    expect(zoneRow).not.toBeNull();
+    expect(zoneRow).toContainElement(zone);
+    expect(within(zoneRow as HTMLElement).getByText("时区")).toBeInTheDocument();
+    await userEvent.click(within(dialog).getByLabelText("计划时间"));
+    await userEvent.click(await screen.findByTitle("每周某天"));
+    expect(row).toContainElement(within(dialog).getByLabelText("星期"));
+    expect(within(dialog).queryByText("到期后自动暂停，不再创建新的执行")).toBeNull();
+    expect(within(dialog).queryByText(/无人值守运行/)).toBeNull();
+    expect(within(dialog).queryByText("关闭后任务保留，但不会执行")).toBeNull();
+    expect(within(dialog).queryByText(/每次执行新建独立会话/)).toBeNull();
+    await userEvent.hover(within(dialog).getByRole("button", { name: "设置到期日期说明" }));
+    expect(await screen.findByText("到期后自动暂停，不再创建新的执行")).toBeInTheDocument();
+  });
+
+  it("工作空间选择器复用发送框交互：不提供不指定项，所选空间随创建提交", async () => {
+    const { calls } = stubBridge();
+    renderPages();
+    const dialog = await openCreateDialog();
+    await userEvent.type(within(dialog).getByLabelText("任务名称"), "空间任务");
+    await userEvent.type(within(dialog).getByLabelText("任务指令"), "请整理。");
+    const trigger = within(dialog).getByRole("button", { name: "工作空间" });
+    await waitFor(() => expect(trigger).toHaveTextContent("默认空间"));
+    await userEvent.click(trigger);
+    const picker = await screen.findByRole("dialog", { name: "选择工作空间" });
+    expect(within(picker).queryByRole("option", { name: /不指定工作空间/ })).toBeNull();
+    const option = within(picker).getByRole("option", { name: /公文整理/ });
+    await waitFor(() => expect(option).toHaveAttribute("aria-disabled", "false"));
+    await userEvent.click(option);
+    expect(trigger).toHaveTextContent("公文整理");
+    await userEvent.click(within(dialog).getByRole("button", { name: button("创建") }));
+    await waitFor(() => expect(calls.create).toHaveBeenCalledTimes(1));
+    expect(calls.create.mock.calls[0][0]).toMatchObject({ space_id: "sp-work" });
+  });
+
+  it("模型选择器与发送框同源并支持回选账号默认模型", async () => {
+    const { calls } = stubBridge();
+    renderPages();
+    const dialog = await openCreateDialog();
+    await userEvent.type(within(dialog).getByLabelText("任务名称"), "默认模型任务");
+    await userEvent.type(within(dialog).getByLabelText("任务指令"), "请总结。");
+    const trigger = within(dialog).getByRole("button", { name: "模型" });
+    expect(trigger).toHaveTextContent("账号默认模型");
+    await userEvent.click(trigger);
+    await userEvent.click(await screen.findByRole("option", { name: "DeepSeek-Flash" }));
+    expect(trigger).toHaveTextContent("DeepSeek-Flash");
+    await userEvent.click(trigger);
+    await userEvent.click(await screen.findByRole("option", { name: "账号默认模型" }));
+    expect(trigger).toHaveTextContent("账号默认模型");
+    await userEvent.click(within(dialog).getByRole("button", { name: button("创建") }));
+    await waitFor(() => expect(calls.create).toHaveBeenCalledTimes(1));
+    expect(calls.create.mock.calls[0][0]).toMatchObject({ model_id: null });
   });
 
   it("编辑无改动时禁用保存；只改名称不提交计划与其他字段", async () => {
@@ -411,7 +516,7 @@ describe("创建/编辑弹窗（client-ui §128）", () => {
     });
     renderPages();
     const dialog = await openEditDialog();
-    fireEvent.change(within(dialog).getByLabelText("时间"), { target: { value: "10:30" } });
+    await fillPicker(within(dialog).getByLabelText("时间"), "10:30");
     await userEvent.click(within(dialog).getByRole("button", { name: button("保存") }));
     await waitFor(() => expect(calls.update).toHaveBeenCalledTimes(1));
     expect(calls.update.mock.calls[0][0]).toMatchObject({
@@ -448,7 +553,7 @@ describe("创建/编辑弹窗（client-ui §128）", () => {
     renderPages();
     const dialog = await openEditDialog();
     expect(await within(dialog).findByText("原工作空间已归档，保存保持不变")).toBeInTheDocument();
-    expect(await within(dialog).findByTitle("旧项目（已归档）")).toBeInTheDocument();
+    expect(await within(dialog).findByText("旧项目（已归档）")).toBeInTheDocument();
     const name = within(dialog).getByLabelText("任务名称");
     await userEvent.clear(name);
     await userEvent.type(name, "归档改名");

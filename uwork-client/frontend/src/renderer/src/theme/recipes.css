@@ -349,8 +349,8 @@
 .uw-cap-row-icon {
   display: inline-flex;
   flex: none;
-  align-self: stretch;
-  aspect-ratio: 1 / 1;
+  width: var(--uw-market-row-icon-size);
+  height: var(--uw-market-row-icon-size);
 }
 
 .uw-cap-row-icon > .uw-market-card-icon {

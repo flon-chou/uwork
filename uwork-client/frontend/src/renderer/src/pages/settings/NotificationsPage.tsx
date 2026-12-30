@@ -6,7 +6,7 @@ import {
   useTestNotification,
 } from "../../queries/basicSettings";
 import { isValidDndWindow, parseClock } from "../../../../shared/basic-settings";
-import { ClockTimePicker } from "../../components/settings/ClockTimePicker";
+import { TimePickerField } from "../../components/ui/DateTimePicker";
 import {
   SettingsCard,
   SettingsInlineError,
@@ -189,8 +189,9 @@ export function NotificationsPage() {
                     saveDnd(start, end);
                   }}
                 />
-                <ClockTimePicker
+                <TimePickerField
                   label="免打扰开始时间"
+                  className="uw-settings-time"
                   value={start}
                   disabled={!dndEnabled || setNotifications.isPending}
                   onChange={(next) => {
@@ -199,8 +200,9 @@ export function NotificationsPage() {
                   }}
                 />
                 <Typography.Text type="secondary">至</Typography.Text>
-                <ClockTimePicker
+                <TimePickerField
                   label="免打扰结束时间"
+                  className="uw-settings-time"
                   value={end}
                   disabled={!dndEnabled || setNotifications.isPending}
                   onChange={(next) => {

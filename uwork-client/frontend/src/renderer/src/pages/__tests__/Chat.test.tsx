@@ -1204,6 +1204,33 @@ describe("Chat 会话工作台（新桥）", () => {
     expect(await screen.findByLabelText("新会话空态")).toBeInTheDocument();
   });
 
+  it("路由 state 的 draftText 进入草稿时预填输入框，不被草稿记忆覆盖", async () => {
+    stubChat();
+    // 先留下一个旧草稿到账号级草稿记忆，再模拟「在会话中创建」带入引导语
+    const first = renderWorkspace(["/chat"]);
+    const firstInput = await screen.findByRole("textbox");
+    await userEvent.type(firstInput, "旧草稿");
+    first.unmount();
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={[{
+          pathname: "/chat",
+          state: { newDraft: true, draftText: "我想创建一个定时任务。" },
+        }]}>
+          <AttachmentPanelProvider>
+            <Routes>
+              <Route path="/chat/*" element={<ChatWorkspace />} />
+            </Routes>
+          </AttachmentPanelProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    const input = await screen.findByRole("textbox");
+    await waitFor(() => expect(input).toHaveTextContent("我想创建一个定时任务。"));
+    expect(input).not.toHaveTextContent("旧草稿");
+  });
+
   it("W3 AskUser 按 call ID 回投：dispatched 临时收卡，载荷 results 无扁平 answers", async () => {
     const stub = stubChat({ snapshot: vi.fn().mockResolvedValue(SESSION_SNAPSHOT), send: sessionEchoSend() });
     renderWorkspace(["/chat/s-chat-1/agent-1"]);

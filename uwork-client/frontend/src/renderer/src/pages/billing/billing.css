@@ -27,15 +27,8 @@
   white-space: nowrap;
 }
 
-.uw-billing-date {
+.uw-billing-date.ant-picker {
   width: 136px;
-  height: 32px;
-  padding: 0 8px;
-  border: 1px solid var(--uw-border-subtle);
-  border-radius: var(--uw-radius-sm);
-  background: var(--uw-bg-container);
-  color: var(--uw-text-primary);
-  font-size: var(--uw-text-sm);
 }
 
 .uw-billing-filter-input {

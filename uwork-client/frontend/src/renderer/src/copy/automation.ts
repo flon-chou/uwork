@@ -1,6 +1,6 @@
 /**
  * 定时任务界面文案（client-ui §128–§130）。
- * 界面零技术词：除字段名「模型设置」外只出现人读计划与状态词。
+ * 界面零技术词：不出现 cron、表达式、调度器、触发器、提示词等内部词。
  */
 
 import { parseTimestamp } from "../format/datetime";
@@ -54,7 +54,6 @@ export const AUTOMATION_COPY = {
   namePlaceholder: "例如：每日公文摘要",
   promptLabel: "任务指令",
   promptPlaceholder: "#目标\n你希望到点后自动完成什么？\n#上下文\n面向谁？有哪些约束？\n#步骤\n1. …\n2. …",
-  positionLabel: "执行位置",
   planLabel: "计划时间",
   timeLabel: "时间",
   weekdayLabel: "星期",
@@ -63,8 +62,6 @@ export const AUTOMATION_COPY = {
   dateLabel: "日期",
   onceTimeLabel: "时间",
   timezoneLabel: "时区",
-  localRun: "本地运行",
-  localRunHint: "任务在这台电脑上执行",
   expiryLabel: "设置到期日期",
   expiryDateLabel: "到期日期",
   expiryHint: "到期后自动暂停，不再创建新的执行",
@@ -76,10 +73,7 @@ export const AUTOMATION_COPY = {
   authLabel: "执行授权",
   authOnHint: "无人值守运行：任务触发后直接调用工具执行，自动放行工作目录内写入",
   authOffHint: "关闭后沿用账号默认权限档",
-  modelLabel: "模型设置",
   modelDefault: "账号默认模型",
-  spaceLabel: "工作空间",
-  spacePlaceholder: "选择工作空间",
   enabledLabel: "启用",
   enabledHint: "关闭后任务保留，但不会执行",
   archivedSpaceTag: "已归档",

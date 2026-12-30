@@ -20,6 +20,8 @@ export interface PickerSpace {
   updated_at: string;
   folderPath: string | null;
   folderAvailable: boolean | null;
+  /** 不可选原因（如已归档绑定）；缺省按文件夹可用性给文案。 */
+  disabledReason?: string;
 }
 
 export interface WorkspacePickerProps {
@@ -32,6 +34,8 @@ export interface WorkspacePickerProps {
   loading?: boolean;
   loadError?: boolean;
   onRetry?: () => void;
+  /** 是否显示「不指定工作空间」项；任务等必须绑定具体空间的场景传 false。 */
+  allowNone?: boolean;
 }
 
 const NONE_OPTION = "__none__";
@@ -46,6 +50,7 @@ export function WorkspacePicker({
   loading = false,
   loadError = false,
   onRetry,
+  allowNone = true,
 }: WorkspacePickerProps) {
   const { message } = App.useApp();
   const [open, setOpen] = useState(false);
@@ -68,11 +73,16 @@ export function WorkspacePicker({
       space.name.toLowerCase().includes(keyword)
       || (space.folderPath?.toLowerCase().includes(keyword) ?? false));
   }, [ordered, query]);
-  const selectedOptionKey = value === null ? NONE_OPTION : value;
-  const optionKeys = [NONE_OPTION, ...filtered.map((space) => space.id)];
+  const optionKeys = [
+    ...(allowNone ? [NONE_OPTION] : []),
+    ...filtered.map((space) => space.id),
+  ];
+  const selectedOptionKey = value === null
+    ? (allowNone ? NONE_OPTION : optionKeys[0] ?? "")
+    : value;
   const tabbableOption = optionKeys.includes(focusedOption)
     ? focusedOption
-    : optionKeys.includes(selectedOptionKey) ? selectedOptionKey : NONE_OPTION;
+    : optionKeys.includes(selectedOptionKey) ? selectedOptionKey : optionKeys[0] ?? "";
   useEffect(() => {
     if (!open) return;
     setFocusedOption(selectedOptionKey);
@@ -172,31 +182,33 @@ export function WorkspacePicker({
       ) : (
         <>
           <div className="uw-ws-picker-list" role="listbox" onKeyDown={onListboxKeyDown}>
-            <div
-              className="uw-ws-picker-option"
-              role="option"
-              aria-selected={value === null}
-              tabIndex={tabbableOption === NONE_OPTION ? 0 : -1}
-              data-option-key={NONE_OPTION}
-              onFocus={() => setFocusedOption(NONE_OPTION)}
-              onClick={() => { onChange(null); closePopover(); }}
-              onKeyDown={(event) => {
-                if (event.key === "Enter" || event.key === " ") {
-                  event.preventDefault();
-                  onChange(null);
-                  closePopover();
-                }
-              }}
-            >
-              <FolderOutlined />
-              <span className="uw-ws-picker-name">不指定工作空间</span>
-              {value === null && <CheckOutlined className="uw-ws-picker-check" />}
-            </div>
+            {allowNone && (
+              <div
+                className="uw-ws-picker-option"
+                role="option"
+                aria-selected={value === null}
+                tabIndex={tabbableOption === NONE_OPTION ? 0 : -1}
+                data-option-key={NONE_OPTION}
+                onFocus={() => setFocusedOption(NONE_OPTION)}
+                onClick={() => { onChange(null); closePopover(); }}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" || event.key === " ") {
+                    event.preventDefault();
+                    onChange(null);
+                    closePopover();
+                  }
+                }}
+              >
+                <FolderOutlined />
+                <span className="uw-ws-picker-name">不指定工作空间</span>
+                {value === null && <CheckOutlined className="uw-ws-picker-check" />}
+              </div>
+            )}
             {filtered.map((space) => {
               const unavailable = space.folderAvailable !== true;
-              const title = space.folderAvailable === false
+              const title = space.disabledReason ?? (space.folderAvailable === false
                 ? "文件夹不可用"
-                : space.folderAvailable === null ? "文件夹状态暂不可用" : undefined;
+                : space.folderAvailable === null ? "文件夹状态暂不可用" : undefined);
               return (
                 <div
                   key={space.id}

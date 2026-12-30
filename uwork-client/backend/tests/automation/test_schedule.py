@@ -13,7 +13,9 @@ from uwork_kernel.automation.errors import (
 )
 from uwork_kernel.automation.schedule import (
     build_trigger,
+    calendar_runs,
     due_points,
+    interval_runs,
     next_due_moment,
     normalize_schedule,
     parse_moment,
@@ -182,6 +184,60 @@ def test_once_points_and_next_due() -> None:
     ) == [datetime(2027, 1, 1, 1, 0, tzinfo=UTC)]
     assert next_due_moment(schedule, NOW, NOW) == datetime(2027, 1, 1, 1, 0, tzinfo=UTC)
     assert next_due_moment(schedule, NOW, datetime(2027, 1, 2, 0, 0, tzinfo=UTC)) is None
+
+
+def test_calendar_due_points_advance_across_fall_back() -> None:
+    schedule = normalize_schedule(_calendar("* * * * *", "America/New_York"), now=NOW)
+    since = datetime(2026, 11, 1, 5, 58, tzinfo=UTC)
+    points = list(due_points(schedule, since, since, datetime(2026, 11, 1, 6, 2, tzinfo=UTC)))
+    assert [point.isoformat() for point in points] == [
+        "2026-11-01T05:59:00+00:00",
+        "2026-11-01T06:00:00+00:00",
+        "2026-11-01T06:01:00+00:00",
+        "2026-11-01T06:02:00+00:00",
+    ]
+
+
+def test_interval_runs_compute_count_arithmetically() -> None:
+    since = datetime(2025, 12, 30, tzinfo=UTC)
+    until = datetime(2026, 12, 30, tzinfo=UTC)
+    runs = interval_runs({"type": "interval", "every_seconds": 1}, since, since, until, [])
+    assert runs == [(since + timedelta(seconds=1), until, 31_536_000)]
+
+
+def test_interval_runs_split_around_excluded_range() -> None:
+    anchor = datetime(2026, 12, 30, tzinfo=UTC)
+    schedule = {"type": "interval", "every_seconds": 60}
+    excluded = [(anchor + timedelta(minutes=2), anchor + timedelta(minutes=3))]
+    runs = interval_runs(
+        schedule, anchor, anchor, anchor + timedelta(minutes=5), excluded
+    )
+    assert runs == [
+        (anchor + timedelta(minutes=1), anchor + timedelta(minutes=1), 1),
+        (anchor + timedelta(minutes=4), anchor + timedelta(minutes=5), 2),
+    ]
+
+
+def test_calendar_runs_reuse_day_pattern_across_dst() -> None:
+    schedule = normalize_schedule(
+        _calendar("*/20 1-3 * * *", "America/New_York"), now=NOW
+    )
+    since = datetime(2026, 10, 31, tzinfo=UTC)
+    until = datetime(2026, 11, 3, tzinfo=UTC)
+    points = list(due_points(schedule, since, since, until))
+    assert calendar_runs(schedule, since, since, until, []) == [
+        (points[0], points[-1], len(points))
+    ]
+
+
+def test_calendar_runs_aggregate_large_window() -> None:
+    schedule = normalize_schedule(_calendar("* * * * *", "Asia/Shanghai"), now=NOW)
+    since = datetime(2025, 12, 30, tzinfo=UTC)
+    until = datetime(2026, 12, 30, tzinfo=UTC)
+    runs = calendar_runs(schedule, since, since, until, [])
+    assert runs == [
+        (since + timedelta(minutes=1), until, 525_600),
+    ]
 
 
 def test_schedule_text_once_uses_local_time() -> None:

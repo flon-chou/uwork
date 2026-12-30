@@ -12,7 +12,9 @@ from typing import Any
 
 from uwork_kernel.automation import store
 from uwork_kernel.automation.schedule import (
+    calendar_runs,
     due_points,
+    interval_runs,
     iso_utc,
     next_due_moment,
     parse_moment,
@@ -65,22 +67,38 @@ def reconcile(
     ]
     runs: list[tuple[datetime, datetime, int]] = []
     covered_by_scheduled = False
-    current: tuple[datetime, datetime, int] | None = None
     if definition.enabled:
-        for point in due_points(definition.schedule, effective_at, watermark, now):
-            if point in scheduled:
-                covered_by_scheduled = True
-            elif not any(start <= point <= end for start, end in intervals):
-                if current is None:
-                    current = (point, point, 1)
-                else:
-                    current = (current[0], point, current[2] + 1)
-                continue
+        kind = definition.schedule.get("type")
+        if kind in ("interval", "calendar"):
+            excluded: list[tuple[datetime, datetime]] = [
+                *intervals,
+                *((point, point) for point in scheduled),
+            ]
+            runs = (
+                interval_runs(
+                    definition.schedule, effective_at, watermark, now, excluded
+                )
+                if kind == "interval"
+                else calendar_runs(
+                    definition.schedule, effective_at, watermark, now, excluded
+                )
+            )
+        else:
+            current: tuple[datetime, datetime, int] | None = None
+            for point in due_points(definition.schedule, effective_at, watermark, now):
+                if point in scheduled:
+                    covered_by_scheduled = True
+                elif not any(start <= point <= end for start, end in intervals):
+                    if current is None:
+                        current = (point, point, 1)
+                    else:
+                        current = (current[0], point, current[2] + 1)
+                    continue
+                if current is not None:
+                    runs.append(current)
+                    current = None
             if current is not None:
                 runs.append(current)
-                current = None
-        if current is not None:
-            runs.append(current)
     created_at = iso_utc(now)
     for start, end, count in runs:
         key = f"missed:{definition.revision}:{iso_utc(start)}:{iso_utc(end)}"

@@ -106,6 +106,55 @@ def test_reconcile_does_not_duplicate_on_rerun(
     assert len(rows) == 1
 
 
+def test_large_interval_window_is_counted_arithmetically(
+    account_dir: Path, space_id: str
+) -> None:
+    schedule = {"type": "interval", "every_seconds": 1}
+    with tx_db(account_dir / "platform.db") as conn:
+        definition = _definition(conn, space_id, schedule=schedule)
+        reconciliation.reconcile(conn, definition, now=NOW)
+        rows = _missed(conn, definition.id)
+
+    assert len(rows) == 1
+    row = rows[0]
+    assert row.missed_count == int((NOW - EFFECTIVE).total_seconds())
+    assert row.covered_from == iso_utc(EFFECTIVE + timedelta(seconds=1))
+    assert row.covered_through == iso_utc(NOW)
+
+
+def test_interval_scheduled_point_splits_missed_runs(
+    account_dir: Path, space_id: str
+) -> None:
+    schedule = {"type": "interval", "every_seconds": 3600}
+    covered = datetime(2026, 12, 28, 5, 0, tzinfo=UTC)
+    with tx_db(account_dir / "platform.db") as conn:
+        definition = _definition(conn, space_id, schedule=schedule)
+        _scheduled(conn, definition, covered)
+        reconciliation.reconcile(conn, definition, now=NOW)
+        rows = sorted(_missed(conn, definition.id), key=lambda row: row.covered_from or "")
+
+    assert [row.missed_count for row in rows] == [28, 55]
+    assert rows[0].covered_from == "2026-12-27T01:00:00+00:00"
+    assert rows[0].covered_through == "2026-12-28T04:00:00+00:00"
+    assert rows[1].covered_from == "2026-12-28T06:00:00+00:00"
+    assert rows[1].covered_through == iso_utc(NOW)
+
+
+def test_large_calendar_window_is_counted_by_day(
+    account_dir: Path, space_id: str
+) -> None:
+    schedule = {"type": "calendar", "cron": "* * * * *", "timezone": "Asia/Shanghai"}
+    with tx_db(account_dir / "platform.db") as conn:
+        definition = _definition(conn, space_id, schedule=schedule)
+        reconciliation.reconcile(conn, definition, now=NOW)
+        rows = _missed(conn, definition.id)
+
+    assert len(rows) == 1
+    assert rows[0].missed_count == 5040
+    assert rows[0].covered_from == "2026-12-27T00:01:00+00:00"
+    assert rows[0].covered_through == iso_utc(NOW)
+
+
 def test_existing_scheduled_point_splits_missed_runs(
     account_dir: Path, space_id: str
 ) -> None:

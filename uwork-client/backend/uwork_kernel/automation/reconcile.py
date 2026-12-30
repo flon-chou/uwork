@@ -11,10 +11,9 @@ from datetime import datetime
 from typing import Any
 
 from uwork_kernel.automation import store
+from uwork_kernel.automation.runs import calendar_runs, interval_runs
 from uwork_kernel.automation.schedule import (
-    calendar_runs,
     due_points,
-    interval_runs,
     iso_utc,
     next_due_moment,
     parse_moment,

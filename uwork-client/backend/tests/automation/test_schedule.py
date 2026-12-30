@@ -11,11 +11,10 @@ from uwork_kernel.automation.errors import (
     AUTOMATION_SCHEDULE_INVALID,
     AutomationError,
 )
+from uwork_kernel.automation.runs import calendar_runs, interval_runs
 from uwork_kernel.automation.schedule import (
     build_trigger,
-    calendar_runs,
     due_points,
-    interval_runs,
     next_due_moment,
     normalize_schedule,
     parse_moment,

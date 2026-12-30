@@ -1,7 +1,7 @@
 /**
  * 计划选择器模型 ↔ 内核三型计划的映射（§10.2）。
  * 界面只暴露「每天／工作日／每周某天／每月某日／每隔 N 小时／指定日期时间」六种人读形态；
- * 时区不随请求发送，由内核按本机系统时区补齐。
+ * 创建时不携带时区（由内核按本机系统时区补齐），编辑日历计划时沿用原时区。
  */
 
 import type { AutomationSchedule } from "../../api";
@@ -155,6 +155,21 @@ export function planToSchedule(plan: PlanDraft): AutomationSchedule | null {
     case "monthly":
       return { type: "calendar", cron: `${base} ${plan.dayOfMonth} * *` };
   }
+}
+
+/**
+ * 编辑日历计划时沿用原时区。
+ * 选择器只回显与时区无关的墙上时间；重建计划若不带上原时区，内核会按本机补齐，
+ * 导致只改名称或改时间就静默换到另一个时区。
+ */
+export function carryPlanTimezone(
+  built: AutomationSchedule,
+  original: AutomationSchedule | null,
+): AutomationSchedule {
+  if (built.type === "calendar" && original?.type === "calendar" && original.timezone !== undefined) {
+    return { ...built, timezone: original.timezone };
+  }
+  return built;
 }
 
 /** 草稿缺项或取值非法时的原因（供界面给用户语言提示）。 */

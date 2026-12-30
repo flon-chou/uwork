@@ -298,11 +298,76 @@ describe("创建/编辑弹窗计划选择器（client-ui §128）", () => {
     expect(within(dialog).getByLabelText("任务指令")).toHaveValue("请汇总今天的公文要点，整理成三条。");
     await userEvent.click(within(dialog).getByRole("button", { name: button("保存") }));
     await waitFor(() => expect(calls.update).toHaveBeenCalledTimes(1));
-    expect(calls.update.mock.calls[0][0]).toMatchObject({
+    const payload = calls.update.mock.calls[0][0];
+    expect(payload).toMatchObject({
       task_id: "task-1",
       name: "每日公文摘要",
-      schedule: { type: "calendar", cron: "30 12 * * 1-5" },
+      space_id: "sp-default",
     });
+    expect(payload).not.toHaveProperty("schedule");
+  });
+
+  it("编辑日历任务只改名称不提交计划，保留非本机时区", async () => {
+    const { calls } = stubBridge({
+      tasks: [task({
+        schedule: { type: "calendar", cron: "0 9 * * *", timezone: "Asia/Tokyo" },
+        schedule_text: "每天 09:00",
+      })],
+    });
+    renderPages();
+    await userEvent.click(await screen.findByLabelText("更多操作 每日公文摘要"));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "编辑" }));
+    const dialog = await screen.findByRole("dialog");
+    const name = within(dialog).getByLabelText("任务名称");
+    await userEvent.clear(name);
+    await userEvent.type(name, "东京早报");
+    await userEvent.click(within(dialog).getByRole("button", { name: button("保存") }));
+    await waitFor(() => expect(calls.update).toHaveBeenCalledTimes(1));
+    const payload = calls.update.mock.calls[0][0];
+    expect(payload).toMatchObject({ task_id: "task-1", name: "东京早报" });
+    expect(payload).not.toHaveProperty("schedule");
+  });
+
+  it("编辑改动运行时间时提交新计划并沿用原时区", async () => {
+    const { calls } = stubBridge({
+      tasks: [task({
+        schedule: { type: "calendar", cron: "0 9 * * *", timezone: "Asia/Tokyo" },
+        schedule_text: "每天 09:00",
+      })],
+    });
+    renderPages();
+    await userEvent.click(await screen.findByLabelText("更多操作 每日公文摘要"));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "编辑" }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.change(within(dialog).getByLabelText("时间"), { target: { value: "10:30" } });
+    await userEvent.click(within(dialog).getByRole("button", { name: button("保存") }));
+    await waitFor(() => expect(calls.update).toHaveBeenCalledTimes(1));
+    expect(calls.update.mock.calls[0][0]).toMatchObject({
+      task_id: "task-1",
+      schedule: { type: "calendar", cron: "30 10 * * *", timezone: "Asia/Tokyo" },
+    });
+  });
+
+  it("编辑已过点的单次任务只改名称时不提交运行时间", async () => {
+    const { calls } = stubBridge({
+      tasks: [task({
+        schedule: { type: "once", at: "2020-01-01T00:00:00Z" },
+        schedule_text: "2020年1月1日 08:00（仅一次）",
+        next_due_at: null,
+      })],
+    });
+    renderPages();
+    await userEvent.click(await screen.findByLabelText("更多操作 每日公文摘要"));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "编辑" }));
+    const dialog = await screen.findByRole("dialog");
+    const name = within(dialog).getByLabelText("任务名称");
+    await userEvent.clear(name);
+    await userEvent.type(name, "过期提醒");
+    await userEvent.click(within(dialog).getByRole("button", { name: button("保存") }));
+    await waitFor(() => expect(calls.update).toHaveBeenCalledTimes(1));
+    const payload = calls.update.mock.calls[0][0];
+    expect(payload).toMatchObject({ task_id: "task-1", name: "过期提醒" });
+    expect(payload).not.toHaveProperty("schedule");
   });
 });
 

@@ -13,6 +13,7 @@ import { useCreateAutomationTask, useUpdateAutomationTask } from "../../queries/
 import { useWorkspaces } from "../../queries/workspace";
 import {
   blankOncePlan,
+  carryPlanTimezone,
   emptyPlan,
   planFromSchedule,
   planProblem,
@@ -49,6 +50,7 @@ export function AutomationTaskDialog({
   const [name, setName] = useState("");
   const [prompt, setPrompt] = useState("");
   const [plan, setPlan] = useState<PlanDraft | null>(null);
+  const [planDirty, setPlanDirty] = useState(false);
   const [spaceId, setSpaceId] = useState<string | null>(null);
   const [enabled, setEnabled] = useState(true);
   const [problem, setProblem] = useState<string | null>(null);
@@ -67,6 +69,7 @@ export function AutomationTaskDialog({
           ? emptyPlan()
           : planFromSchedule(template.default_schedule) ?? blankOncePlan(),
     );
+    setPlanDirty(false);
     setEnabled(editing ? task.enabled : true);
     setProblem(null);
     setFailure(null);
@@ -84,6 +87,7 @@ export function AutomationTaskDialog({
   }, [open, spaces.data, task]);
 
   const patchPlan = (patch: Partial<PlanDraft>) => {
+    setPlanDirty(true);
     setPlan((current) => (current === null ? { ...emptyPlan(), ...patch } : { ...current, ...patch }));
   };
 
@@ -97,12 +101,13 @@ export function AutomationTaskDialog({
     let schedule: AutomationSchedule | undefined;
     if (plan === null) {
       if (mode === "create") { setProblem(VALIDATION_COPY.planRequired); return; }
-    } else {
+    } else if (mode === "create" || planDirty) {
       const issue = planProblem(plan);
       if (issue !== null) { setProblem(planProblemMessage(issue)); return; }
       const built = planToSchedule(plan);
       if (built === null) { setProblem(VALIDATION_COPY.planRequired); return; }
-      schedule = built;
+      // 编辑只在用户真正改动计划时提交；未改动不提交，避免重建计划丢字段或过点单次被拒
+      schedule = mode === "edit" ? carryPlanTimezone(built, task?.schedule ?? null) : built;
     }
     setProblem(null);
     setSaving(true);

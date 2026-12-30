@@ -139,7 +139,7 @@
 
 ## 10.12 在会话中创建（内置技能与创建工具）
 
-- **入口**：定时任务页「在会话中创建」（页头菜单与空态）进入新建会话草稿并预填引导语（只填入不发送，用户可修改）；引导语界面文案：「我想创建一个定时任务。和我聊聊想自动完成什么、何时运行，再和我确认任务名称、指令、运行时间和工作空间，确认后帮我创建。」菜单文案统一称「在会话中创建」；由当前会话主 Agent 引导，不引入专属专家形象。
+- **入口**：定时任务页页头「新建定时任务」菜单的「在会话中创建」（2026-12-30 修订：空态不再重复该入口）进入新建会话草稿并预填引导语（只填入不发送，用户可修改）；引导语界面文案：「我想创建一个定时任务。和我聊聊想自动完成什么、何时运行，再和我确认任务名称、指令、运行时间和工作空间，确认后帮我创建。」菜单文案统一称「在会话中创建」；由当前会话主 Agent 引导，不引入专属专家形象。
 - **内置技能 `automation-creator`**：`uwork_kernel/assets/skills/automation-creator/SKILL.md`（内置只读技能，`origin=builtin`，seed 机制同 `plugin-creator`）。引导顺序：①自动完成什么（指令）→②何时运行（时间/周期，不替用户猜时间）→③工作空间（缺省当前会话绑定空间）→④复述名称/指令/时间/空间并获用户明确同意→⑤调用创建工具→⑥回执任务名与下次执行时间并提示可在「定时任务」列表查看与停用。禁止未经用户明确同意直接创建；对用户话术不使用 cron、表达式、调度器、触发器、模型等技术词。
 - **创建工具 `CreateAutomationTask`**（`uwork_kernel/automation/tool.py`）：官方 `agentscope.tool.ToolBase`，经 `create_app(extra_agent_tools=...)` 与 `AskUser`／`WebFetchTool` 同级装配（仅账号运行时）；入参＝`name`、`prompt`、`schedule`（三型 JSON；时区缺省由内核按本机系统时区补齐，不要求模型提供）、`space_id`（缺省当前会话绑定空间，无绑定→`AUTOMATION_SPACE_REQUIRED`）、`enabled`（缺省 true）、`model_id`（缺省账号默认模型）、`expires_at`（缺省不到期）、`output_mode`（缺省 new_session）、`unattended`（缺省 true）；`check_permissions` 返回 ALLOW（不弹权限卡，复述确认纪律由技能约束）；内部调用同一创建服务并以 `source=conversation` 标注与审计 `automation.task_created`（prompt 仅本地）；返回任务 ID、名称、人读计划、下次执行时刻与绑定空间。创建后默认启用，用户可随时在列表停用/编辑/删除。
 - 官方 `schedule_tools` 不进入 Agent 工具面（§10.1），创建入口唯一。

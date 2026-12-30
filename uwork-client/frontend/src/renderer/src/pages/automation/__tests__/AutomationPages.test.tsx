@@ -264,13 +264,13 @@ describe("定时任务页签与列表（client-ui §128）", () => {
     expect(await screen.findByText("没有匹配的定时任务")).toBeInTheDocument();
   });
 
-  it("空态给安静文字与三入口（在会话中创建）", async () => {
+  it("空态只给安静文字，创建入口不重复页头", async () => {
     stubBridge({ tasks: [] });
     renderPages();
     expect(await screen.findByText("还没有定时任务")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /空白创建/ })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /从模板创建/ })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /在会话中创建/ })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /空白创建/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /从模板创建/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /在会话中创建/ })).not.toBeInTheDocument();
   });
 
   it("读取失败给行内错误与重试，不伪装成空态", async () => {

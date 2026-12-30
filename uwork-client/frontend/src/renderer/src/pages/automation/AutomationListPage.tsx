@@ -8,7 +8,6 @@ import { CardGrid } from "../../components/ui/CardGrid";
 import { IconClock } from "../../components/ui/ClockIcon";
 import {
   AUTOMATION_COPY,
-  AUTOMATION_GUIDE_TEXT,
   taskExpired,
   taskStateText,
 } from "../../copy/automation";
@@ -127,12 +126,6 @@ export default function AutomationListPage() {
     else if (state.openCreate === true) setDialog({ mode: "create" });
   }, [location.key, location.state]);
 
-  const onCreateMenu: MenuProps["onClick"] = ({ key }) => {
-    if (key === "blank") setDialog({ mode: "create" });
-    else if (key === "template") navigate("/automations/templates");
-    else navigate("/chat", { state: { newDraft: true, draftText: AUTOMATION_GUIDE_TEXT } });
-  };
-
   const onToggle = async (task: AutomationTaskView, next: boolean) => {
     const result = await update.mutateAsync({ task_id: task.id, enabled: next });
     if (result.status !== 200) message.error(describeError(result).message);
@@ -190,23 +183,6 @@ export default function AutomationListPage() {
           query={tasks}
           empty={(data) => data.length === 0}
           emptyTitle={AUTOMATION_COPY.empty}
-          emptyAction={(
-            <div className="uw-automation-empty-actions">
-              <Button type="primary" onClick={() => setDialog({ mode: "create" })}>
-                {AUTOMATION_COPY.createBlank}
-              </Button>
-              <Button onClick={() => navigate("/automations/templates")}>
-                {AUTOMATION_COPY.createFromTemplate}
-              </Button>
-              <Button
-                onClick={() => navigate("/chat", {
-                  state: { newDraft: true, draftText: AUTOMATION_GUIDE_TEXT },
-                })}
-              >
-                {AUTOMATION_COPY.createInChat}
-              </Button>
-            </div>
-          )}
         >
           {(data) => (
             <>

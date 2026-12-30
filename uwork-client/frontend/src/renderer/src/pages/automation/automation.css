@@ -178,13 +178,6 @@
   width: 40%;
 }
 
-.uw-automation-empty-actions {
-  display: flex;
-  flex-direction: column;
-  gap: var(--uw-space-2);
-  align-items: center;
-}
-
 .uw-automation-deleted {
   margin-top: var(--uw-space-6);
   padding-top: var(--uw-space-4);

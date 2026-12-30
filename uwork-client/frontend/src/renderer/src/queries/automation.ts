@@ -11,7 +11,7 @@ import type {
   AutomationUpdateInput,
 } from "../api";
 import { useAuthStore } from "../authStore";
-import { accountKey } from "./keys";
+import { accountKey, deviceKey } from "./keys";
 
 const UNAVAILABLE = "读取失败";
 
@@ -66,6 +66,10 @@ function taskOf(row: Record<string, unknown>): AutomationTaskView | null {
     enabled: row.enabled === true,
     revision: count(row, "revision"),
     next_due_at: nullableText(row, "next_due_at"),
+    model_id: nullableText(row, "model_id"),
+    expires_at: nullableText(row, "expires_at"),
+    output_mode: row.output_mode === "merged" ? "merged" : "new_session",
+    unattended: row.unattended !== false,
     created_at: text(row, "created_at"),
     updated_at: text(row, "updated_at"),
   };
@@ -96,6 +100,9 @@ function occurrenceOf(row: Record<string, unknown>): AutomationOccurrenceView | 
   const status = text(row, "status");
   return {
     id,
+    task_id: text(row, "task_id"),
+    task_name: text(row, "task_name"),
+    task_deleted: row.task_deleted === true,
     trigger_type: text(row, "trigger_type"),
     planned_at: text(row, "planned_at"),
     started_at: nullableText(row, "started_at"),
@@ -149,22 +156,34 @@ export function useAutomationTasks(includeDeleted = false) {
   });
 }
 
+export interface AutomationOccurrenceFilters {
+  taskId: string | null;
+  status: string | null;
+}
+
 const OCCURRENCE_PAGE_SIZE = 50;
 
-export function useAutomationOccurrences(taskId: string | null) {
+export interface AutomationOccurrencePage {
+  occurrences: AutomationOccurrenceView[];
+  total: number;
+  nextCursor: string | null;
+}
+
+/** 全局执行记录（游标分页；任务与状态筛选可选）。 */
+export function useAutomationOccurrences(filters: AutomationOccurrenceFilters) {
   const accountId = useAccountId();
   return useInfiniteQuery({
-    queryKey: accountKey(accountId, "automation-occurrences", taskId),
+    queryKey: accountKey(accountId, "automation-occurrences", filters.taskId, filters.status),
     queryFn: async ({
       pageParam,
     }: {
-      pageParam: number;
-    }): Promise<{ occurrences: AutomationOccurrenceView[]; total: number }> => {
-      if (taskId === null) throw new Error(UNAVAILABLE);
+      pageParam: string | null;
+    }): Promise<AutomationOccurrencePage> => {
       const result = await bridge().occurrences({
-        task_id: taskId,
         limit: OCCURRENCE_PAGE_SIZE,
-        offset: pageParam,
+        ...(pageParam === null ? {} : { before: pageParam }),
+        ...(filters.taskId === null ? {} : { task_id: filters.taskId }),
+        ...(filters.status === null ? {} : { status: filters.status }),
       });
       if (result.status !== 200) throw new Error(UNAVAILABLE);
       return {
@@ -172,14 +191,11 @@ export function useAutomationOccurrences(taskId: string | null) {
           .map(occurrenceOf)
           .filter((row): row is AutomationOccurrenceView => row !== null),
         total: count(result.body, "total"),
+        nextCursor: nullableText(result.body, "next_cursor"),
       };
     },
-    initialPageParam: 0,
-    getNextPageParam: (lastPage, allPages) => {
-      const loaded = allPages.reduce((sum, page) => sum + page.occurrences.length, 0);
-      return loaded < lastPage.total ? loaded : undefined;
-    },
-    enabled: taskId !== null,
+    initialPageParam: null as string | null,
+    getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
   });
 }
 
@@ -197,16 +213,36 @@ export function useAutomationTemplates() {
   });
 }
 
+/** 保持本机唤醒（设备级开关，默认开）。 */
+export function useAutomationKeepAwake() {
+  return useQuery({
+    queryKey: deviceKey("automation-keep-awake"),
+    queryFn: async (): Promise<boolean> => {
+      const result = await bridge().getKeepAwake();
+      if (result.status !== 200) throw new Error(UNAVAILABLE);
+      return result.body.keep_awake === true;
+    },
+  });
+}
+
+export function useSetAutomationKeepAwake() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (enabled: boolean): Promise<AuthCallResult> => bridge().setKeepAwake(enabled),
+    onSuccess: async (result) => {
+      if (result.status === 200) {
+        await queryClient.invalidateQueries({ queryKey: deviceKey("automation-keep-awake") });
+      }
+    },
+  });
+}
+
 function useInvalidateAutomation() {
   const queryClient = useQueryClient();
   const accountId = useAccountId();
-  return async (taskId?: string) => {
+  return async () => {
     await queryClient.invalidateQueries({ queryKey: accountKey(accountId, "automation-tasks") });
-    if (taskId !== undefined) {
-      await queryClient.invalidateQueries({
-        queryKey: accountKey(accountId, "automation-occurrences", taskId),
-      });
-    }
+    await queryClient.invalidateQueries({ queryKey: accountKey(accountId, "automation-occurrences") });
   };
 }
 
@@ -232,8 +268,8 @@ export function useUpdateAutomationTask() {
       if (value === undefined) return { status: 503, body: { detail: "定时任务通道不可用" } };
       return value.update(input);
     },
-    onSuccess: async (result, input) => {
-      if (result.status === 200) await invalidate(input.task_id);
+    onSuccess: async (result) => {
+      if (result.status === 200) await invalidate();
     },
   });
 }
@@ -246,8 +282,8 @@ export function useRemoveAutomationTask() {
       if (value === undefined) return { status: 503, body: { detail: "定时任务通道不可用" } };
       return value.remove(taskId);
     },
-    onSuccess: async (result, taskId) => {
-      if (result.status === 204) await invalidate(taskId);
+    onSuccess: async (result) => {
+      if (result.status === 204) await invalidate();
     },
   });
 }
@@ -264,8 +300,8 @@ export function useRerunAutomation() {
       if (value === undefined) return { status: 503, body: { detail: "定时任务通道不可用" } };
       return value.rerun(input);
     },
-    onSuccess: async (result, input) => {
-      if (result.status === 200) await invalidate(input.task_id);
+    onSuccess: async (result) => {
+      if (result.status === 200) await invalidate();
     },
   });
 }

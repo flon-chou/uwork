@@ -1,19 +1,24 @@
-import { EllipsisOutlined } from "@ant-design/icons";
-import { App, Button, Dropdown, Modal, Switch, Typography, type MenuProps } from "antd";
-import { useEffect, useRef, useState } from "react";
+import { DownOutlined, EllipsisOutlined, SearchOutlined } from "@ant-design/icons";
+import { App, Button, Dropdown, Input, Modal, Segmented, Select, Switch, Typography, type MenuProps } from "antd";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router";
 import type { AutomationTaskView, AutomationTemplateView } from "../../api";
 import { QueryState } from "../../components/QueryState";
 import { CardGrid } from "../../components/ui/CardGrid";
 import { IconClock } from "../../components/ui/ClockIcon";
-import { AUTOMATION_COPY, AUTOMATION_GUIDE_TEXT, taskStateText } from "../../copy/automation";
+import {
+  AUTOMATION_COPY,
+  AUTOMATION_GUIDE_TEXT,
+  taskExpired,
+  taskStateText,
+} from "../../copy/automation";
 import { describeError } from "../../copy/errors";
 import {
   useAutomationTasks,
   useRemoveAutomationTask,
   useUpdateAutomationTask,
 } from "../../queries/automation";
-import { AutomationOccurrenceDrawer } from "./AutomationOccurrenceDrawer";
+import { AutomationShell } from "./AutomationShell";
 import { AutomationTaskDialog } from "./AutomationTaskDialog";
 import "./automation.css";
 
@@ -21,7 +26,13 @@ type DialogState =
   | { mode: "create"; template?: AutomationTemplateView }
   | { mode: "edit"; task: AutomationTaskView };
 
-type HistoryState = { task: AutomationTaskView; readOnly: boolean };
+type StatusFilter = "all" | "enabled" | "paused" | "expired";
+type SortKey = "updated" | "created" | "next_due";
+
+function statusOf(task: AutomationTaskView): Exclude<StatusFilter, "all"> {
+  if (taskExpired(task)) return "expired";
+  return task.enabled ? "enabled" : "paused";
+}
 
 function TaskCard({
   task,
@@ -98,27 +109,24 @@ export default function AutomationListPage() {
   const update = useUpdateAutomationTask();
   const remove = useRemoveAutomationTask();
   const [dialog, setDialog] = useState<DialogState | null>(null);
-  const [history, setHistory] = useState<HistoryState | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<AutomationTaskView | null>(null);
   const [removing, setRemoving] = useState(false);
   const [deletedOpen, setDeletedOpen] = useState(false);
-  const appliedTemplateKey = useRef<string | null>(null);
+  const [keyword, setKeyword] = useState("");
+  const [status, setStatus] = useState<StatusFilter>("all");
+  const [sort, setSort] = useState<SortKey>("updated");
+  const appliedKey = useRef<string | null>(null);
 
-  // 从模板页点选返回：打开同一创建弹窗并预填名称、指令、计划
-  const templateState = (location.state as { automationTemplate?: AutomationTemplateView } | null)
-    ?.automationTemplate;
+  // 页头菜单「空白创建」与模板页签点选共用：按路由 state 打开创建弹窗
   useEffect(() => {
-    if (templateState === undefined) return;
-    if (appliedTemplateKey.current === location.key) return;
-    appliedTemplateKey.current = location.key;
-    setDialog({ mode: "create", template: templateState });
-  }, [location.key, templateState]);
+    if (location.key === appliedKey.current) return;
+    const state = location.state as { openCreate?: boolean; automationTemplate?: AutomationTemplateView } | null;
+    if (state === null) return;
+    appliedKey.current = location.key;
+    if (state.automationTemplate !== undefined) setDialog({ mode: "create", template: state.automationTemplate });
+    else if (state.openCreate === true) setDialog({ mode: "create" });
+  }, [location.key, location.state]);
 
-  const createItems: MenuProps["items"] = [
-    { key: "blank", label: AUTOMATION_COPY.createBlank },
-    { key: "template", label: AUTOMATION_COPY.createFromTemplate },
-    { key: "chat", label: AUTOMATION_COPY.createInChat },
-  ];
   const onCreateMenu: MenuProps["onClick"] = ({ key }) => {
     if (key === "blank") setDialog({ mode: "create" });
     else if (key === "template") navigate("/automations/templates");
@@ -142,91 +150,160 @@ export default function AutomationListPage() {
     }
   };
 
+  const deletedIds = useMemo(
+    () => new Set((deleted.data ?? []).map((task) => task.id)),
+    [deleted.data],
+  );
+
+  const visible = useMemo(() => {
+    const needle = keyword.trim().toLowerCase();
+    const list = (tasks.data ?? []).filter((task) => {
+      if (status !== "all" && statusOf(task) !== status) return false;
+      if (needle === "") return true;
+      return task.name.toLowerCase().includes(needle) || task.prompt.toLowerCase().includes(needle);
+    });
+    return [...list].sort((left, right) => {
+      if (sort === "created") return right.created_at.localeCompare(left.created_at);
+      if (sort === "next_due") {
+        if (left.next_due_at === null && right.next_due_at === null) return 0;
+        if (left.next_due_at === null) return 1;
+        if (right.next_due_at === null) return -1;
+        return left.next_due_at.localeCompare(right.next_due_at);
+      }
+      return right.updated_at.localeCompare(left.updated_at);
+    });
+  }, [tasks.data, status, keyword, sort]);
+
+  const hasFilters = keyword.trim() !== "" || status !== "all";
   const deletedTasks = deleted.data ?? [];
+  const refresh = () => {
+    void tasks.refetch();
+    void deleted.refetch();
+  };
 
   return (
-    <div className="uw-page">
-      <div className="uw-page-inner">
-        <div className="uw-page-head">
-          <div>
-            <h1 className="uw-page-title">{AUTOMATION_COPY.title}</h1>
-          </div>
-          <Dropdown trigger={["click"]} menu={{ items: createItems, onClick: onCreateMenu }}>
-            <Button type="primary" size="large">{AUTOMATION_COPY.newTask}</Button>
-          </Dropdown>
-        </div>
-        {tasks.isPending ? (
-          <SkeletonCards />
-        ) : (
-          <QueryState
-            query={tasks}
-            empty={(data) => data.length === 0}
-            emptyTitle={AUTOMATION_COPY.empty}
-            emptyAction={(
-              <div className="uw-automation-empty-actions">
-                <Button type="primary" onClick={() => setDialog({ mode: "create" })}>
-                  {AUTOMATION_COPY.createBlank}
-                </Button>
-                <Button onClick={() => navigate("/automations/templates")}>
-                  {AUTOMATION_COPY.createFromTemplate}
-                </Button>
-                <Button
-                  onClick={() => navigate("/chat", {
-                    state: { newDraft: true, draftText: AUTOMATION_GUIDE_TEXT },
-                  })}
-                >
-                  {AUTOMATION_COPY.createInChat}
-                </Button>
+    <AutomationShell onRefresh={refresh}>
+      {tasks.isPending ? (
+        <SkeletonCards />
+      ) : (
+        <QueryState
+          query={tasks}
+          empty={(data) => data.length === 0}
+          emptyTitle={AUTOMATION_COPY.empty}
+          emptyAction={(
+            <div className="uw-automation-empty-actions">
+              <Button type="primary" onClick={() => setDialog({ mode: "create" })}>
+                {AUTOMATION_COPY.createBlank}
+              </Button>
+              <Button onClick={() => navigate("/automations/templates")}>
+                {AUTOMATION_COPY.createFromTemplate}
+              </Button>
+              <Button
+                onClick={() => navigate("/chat", {
+                  state: { newDraft: true, draftText: AUTOMATION_GUIDE_TEXT },
+                })}
+              >
+                {AUTOMATION_COPY.createInChat}
+              </Button>
+            </div>
+          )}
+        >
+          {(data) => (
+            <>
+              <div className="uw-automation-toolbar">
+                <Input
+                  className="uw-automation-search"
+                  allowClear
+                  prefix={<SearchOutlined />}
+                  placeholder={AUTOMATION_COPY.searchPlaceholder}
+                  aria-label={AUTOMATION_COPY.searchPlaceholder}
+                  value={keyword}
+                  onChange={(event) => setKeyword(event.target.value)}
+                />
+                <Segmented
+                  value={status}
+                  onChange={(value) => setStatus(value as StatusFilter)}
+                  options={[
+                    { value: "all", label: AUTOMATION_COPY.filterAll },
+                    { value: "enabled", label: AUTOMATION_COPY.filterEnabled },
+                    { value: "paused", label: AUTOMATION_COPY.filterPaused },
+                    { value: "expired", label: AUTOMATION_COPY.filterExpired },
+                  ]}
+                />
+                <Select
+                  className="uw-automation-sort"
+                  value={sort}
+                  aria-label="排序"
+                  virtual={false}
+                  onChange={(value) => setSort(value)}
+                  options={[
+                    { value: "updated", label: AUTOMATION_COPY.sortUpdated },
+                    { value: "created", label: AUTOMATION_COPY.sortCreated },
+                    { value: "next_due", label: AUTOMATION_COPY.sortNextDue },
+                  ]}
+                  suffixIcon={<DownOutlined />}
+                />
               </div>
-            )}
-          >
-            {(data) => (
-              <CardGrid minItemWidth={320}>
-                {data.map((task) => (
-                  <TaskCard
-                    key={task.id}
-                    task={task}
-                    onToggle={(target, next) => void onToggle(target, next)}
-                    onEdit={(target) => setDialog({ mode: "edit", task: target })}
-                    onHistory={(target) => setHistory({ task: target, readOnly: false })}
-                    onDelete={setDeleteTarget}
-                  />
-                ))}
-              </CardGrid>
-            )}
-          </QueryState>
-        )}
-        {deletedTasks.length > 0 && (
-          <section className="uw-automation-deleted" aria-label={AUTOMATION_COPY.deletedSection}>
-            <button
-              type="button"
-              className="uw-automation-deleted-head"
-              aria-expanded={deletedOpen}
-              onClick={() => setDeletedOpen((current) => !current)}
-            >
-              {AUTOMATION_COPY.deletedSection}（{deletedTasks.length}）
-            </button>
-            {deletedOpen && (
-              <>
-                <p className="uw-automation-field-note">{AUTOMATION_COPY.deletedHint}</p>
-                <ul className="uw-automation-deleted-list">
-                  {deletedTasks.map((task) => (
-                    <li key={task.id} className="uw-automation-deleted-row">
-                      <span className="uw-automation-deleted-name">{task.name}</span>
-                      <Button
-                        size="small"
-                        onClick={() => setHistory({ task, readOnly: true })}
-                      >
-                        {AUTOMATION_COPY.history}
-                      </Button>
-                    </li>
+              {visible.length === 0 && hasFilters ? (
+                <div className="uw-automation-empty-filtered">
+                  <p>{AUTOMATION_COPY.emptyFiltered}</p>
+                  <Button
+                    onClick={() => {
+                      setKeyword("");
+                      setStatus("all");
+                    }}
+                  >
+                    {AUTOMATION_COPY.clearFilters}
+                  </Button>
+                </div>
+              ) : (
+                <CardGrid minItemWidth={320}>
+                  {visible.map((task) => (
+                    <TaskCard
+                      key={task.id}
+                      task={task}
+                      onToggle={(target, next) => void onToggle(target, next)}
+                      onEdit={(target) => setDialog({ mode: "edit", task: target })}
+                      onHistory={(target) => navigate(`/automations/runs?task=${encodeURIComponent(target.id)}`)}
+                      onDelete={setDeleteTarget}
+                    />
                   ))}
-                </ul>
-              </>
-            )}
-          </section>
-        )}
-      </div>
+                </CardGrid>
+              )}
+            </>
+          )}
+        </QueryState>
+      )}
+      {deletedTasks.length > 0 && (
+        <section className="uw-automation-deleted" aria-label={AUTOMATION_COPY.deletedSection}>
+          <button
+            type="button"
+            className="uw-automation-deleted-head"
+            aria-expanded={deletedOpen}
+            onClick={() => setDeletedOpen((current) => !current)}
+          >
+            {AUTOMATION_COPY.deletedSection}（{deletedTasks.length}）
+          </button>
+          {deletedOpen && (
+            <>
+              <p className="uw-automation-field-note">{AUTOMATION_COPY.deletedHint}</p>
+              <ul className="uw-automation-deleted-list">
+                {deletedTasks.map((task) => (
+                  <li key={task.id} className="uw-automation-deleted-row">
+                    <span className="uw-automation-deleted-name">{task.name}</span>
+                    <Button
+                      size="small"
+                      onClick={() => navigate(`/automations/runs?task=${encodeURIComponent(task.id)}`)}
+                    >
+                      {AUTOMATION_COPY.history}
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+        </section>
+      )}
       {dialog !== null && (
         <AutomationTaskDialog
           open
@@ -235,16 +312,6 @@ export default function AutomationListPage() {
           template={dialog.mode === "create" ? dialog.template : undefined}
           onClose={() => setDialog(null)}
           onSaved={() => setDialog(null)}
-        />
-      )}
-      {history !== null && (
-        <AutomationOccurrenceDrawer
-          key={history.task.id}
-          open
-          taskId={history.task.id}
-          taskName={history.task.name}
-          readOnly={history.readOnly}
-          onClose={() => setHistory(null)}
         />
       )}
       <Modal
@@ -260,6 +327,6 @@ export default function AutomationListPage() {
       >
         <Typography.Text type="secondary">{AUTOMATION_COPY.deleteDescription}</Typography.Text>
       </Modal>
-    </div>
+    </AutomationShell>
   );
 }

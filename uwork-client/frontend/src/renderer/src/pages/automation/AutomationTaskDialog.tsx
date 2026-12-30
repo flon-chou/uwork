@@ -1,23 +1,32 @@
-import { Button, Collapse, Input, InputNumber, Modal, Select, Switch, Typography } from "antd";
-import { useEffect, useState, type ReactNode } from "react";
-import type { AutomationSchedule, AutomationTaskView, AutomationTemplateView } from "../../api";
+import { Button, Collapse, Input, InputNumber, Modal, Radio, Select, Switch, Typography } from "antd";
+import { useEffect, useState } from "react";
+import type {
+  AutomationOutputMode,
+  AutomationSchedule,
+  AutomationTaskView,
+  AutomationTemplateView,
+  AutomationUpdateInput,
+} from "../../api";
 import {
   AUTOMATION_COPY,
   PLAN_KIND_OPTIONS,
   VALIDATION_COPY,
   WEEKDAY_OPTIONS,
+  expiryDateText,
+  expiryInstantOf,
   planProblemMessage,
 } from "../../copy/automation";
 import { describeError, type DescribedError } from "../../copy/errors";
 import { useCreateAutomationTask, useUpdateAutomationTask } from "../../queries/automation";
+import { useModelCatalog } from "../../queries/settings";
 import { useArchivedSpaces, useWorkspaces } from "../../queries/workspace";
 import {
   blankOncePlan,
-  carryPlanTimezone,
   emptyPlan,
   planFromSchedule,
   planProblem,
   planToSchedule,
+  timezoneOptions,
   type PlanDraft,
   type PlanKind,
 } from "./scheduleDraft";
@@ -32,13 +41,12 @@ export interface AutomationTaskDialogProps {
   onSaved: () => void;
 }
 
-function Field({ id, label, children }: { id: string; label: string; children: ReactNode }) {
-  return (
-    <div className="uw-automation-field">
-      <label className="uw-automation-field-label" htmlFor={id}>{label}</label>
-      {children}
-    </div>
-  );
+const NAME_MAX = 80;
+const PROMPT_MAX = 8000;
+
+interface ChangeSet {
+  patch: AutomationUpdateInput;
+  changed: boolean;
 }
 
 export function AutomationTaskDialog({
@@ -56,13 +64,20 @@ export function AutomationTaskDialog({
   const archivedOriginal = originalSpaceMissing
     ? archivedSpaces.data?.find((space) => space.id === editingTask.space_id)
     : undefined;
+  const models = useModelCatalog();
   const create = useCreateAutomationTask();
   const update = useUpdateAutomationTask();
+
   const [name, setName] = useState("");
   const [prompt, setPrompt] = useState("");
   const [plan, setPlan] = useState<PlanDraft | null>(null);
-  const [planDirty, setPlanDirty] = useState(false);
+  const [initialPlan, setInitialPlan] = useState<PlanDraft | null>(null);
   const [spaceId, setSpaceId] = useState<string | null>(null);
+  const [modelId, setModelId] = useState("");
+  const [expiryOn, setExpiryOn] = useState(false);
+  const [expiryDate, setExpiryDate] = useState("");
+  const [outputMode, setOutputMode] = useState<AutomationOutputMode>("new_session");
+  const [unattended, setUnattended] = useState(true);
   const [enabled, setEnabled] = useState(true);
   const [problem, setProblem] = useState<string | null>(null);
   const [failure, setFailure] = useState<DescribedError | null>(null);
@@ -71,19 +86,23 @@ export function AutomationTaskDialog({
   useEffect(() => {
     if (!open) return;
     const editing = mode === "edit" && task !== undefined;
+    const nextPlan = editing
+      ? planFromSchedule(task.schedule)
+      : template === undefined
+        ? emptyPlan()
+        : planFromSchedule(template.default_schedule) ?? blankOncePlan();
     setName(editing ? task.name : template?.title ?? "");
     setPrompt(editing ? task.prompt : template?.default_prompt ?? "");
-    setPlan(
-      editing
-        ? planFromSchedule(task.schedule)
-        : template === undefined
-          ? emptyPlan()
-          : planFromSchedule(template.default_schedule) ?? blankOncePlan(),
-    );
-    setPlanDirty(false);
-    setEnabled(editing ? task.enabled : true);
+    setPlan(nextPlan);
+    setInitialPlan(nextPlan);
     // 编辑先保留任务原绑定（含已归档不在活跃列表的空间），创建时再按默认空间补齐
     setSpaceId(editing && task.space_id !== "" ? task.space_id : null);
+    setModelId(editing ? task.model_id ?? "" : "");
+    setExpiryOn(editing && task.expires_at !== null);
+    setExpiryDate(editing && task.expires_at !== null ? expiryDateText(task.expires_at) : "");
+    setOutputMode(editing ? task.output_mode : "new_session");
+    setUnattended(editing ? task.unattended : true);
+    setEnabled(editing ? task.enabled : true);
     setProblem(null);
     setFailure(null);
   }, [open, mode, task, template]);
@@ -99,27 +118,96 @@ export function AutomationTaskDialog({
   }, [open, spaces.data]);
 
   const patchPlan = (patch: Partial<PlanDraft>) => {
-    setPlanDirty(true);
     setPlan((current) => (current === null ? { ...emptyPlan(), ...patch } : { ...current, ...patch }));
   };
 
+  const planDirty =
+    mode === "edit" ? JSON.stringify(plan) !== JSON.stringify(initialPlan) : true;
+
+  const modelOptions = (() => {
+    const options: Array<{ value: string; label: string }> = [
+      { value: "", label: AUTOMATION_COPY.modelDefault },
+    ];
+    for (const model of models.data?.models ?? []) {
+      if (!model.is_available) continue;
+      options.push({ value: model.model_id, label: model.label });
+    }
+    if (modelId !== "" && !options.some((item) => item.value === modelId)) {
+      options.push({ value: modelId, label: modelId });
+    }
+    return options;
+  })();
+
+  const spaceOptions: Array<{ value: string; label: string; disabled?: boolean }> =
+    activeSpaces.map((space) => ({ value: space.id, label: space.name }));
+  if (originalSpaceMissing && editingTask !== undefined) {
+    const spaceName = archivedOriginal?.name ?? AUTOMATION_COPY.archivedSpaceUnknown;
+    spaceOptions.push({
+      value: editingTask.space_id,
+      label: `${spaceName}（${AUTOMATION_COPY.archivedSpaceTag}）`,
+      disabled: true,
+    });
+  }
+
+  const buildEditPatch = (): ChangeSet => {
+    const patch: AutomationUpdateInput = { task_id: editingTask?.id ?? "" };
+    let changed = false;
+    const put = (key: keyof Omit<AutomationUpdateInput, "task_id">, value: unknown) => {
+      (patch as unknown as Record<string, unknown>)[key] = value;
+      changed = true;
+    };
+    if (editingTask === undefined) return { patch, changed };
+    const cleanName = name.trim();
+    const cleanPrompt = prompt.trim();
+    if (cleanName !== editingTask.name) put("name", cleanName);
+    if (cleanPrompt !== editingTask.prompt) put("prompt", cleanPrompt);
+    if (spaceId !== null && spaceId !== editingTask.space_id) put("space_id", spaceId);
+    if (enabled !== editingTask.enabled) put("enabled", enabled);
+    const nextModel = modelId === "" ? null : modelId;
+    if (nextModel !== editingTask.model_id) put("model_id", nextModel);
+    const nextExpiry = expiryOn ? expiryInstantOf(expiryDate) : null;
+    const expiryChanged = nextExpiry === null
+      ? editingTask.expires_at !== null
+      : editingTask.expires_at === null || Date.parse(nextExpiry) !== Date.parse(editingTask.expires_at);
+    if (expiryChanged && (nextExpiry !== null || editingTask.expires_at !== null)) {
+      put("expires_at", nextExpiry);
+    }
+    if (outputMode !== editingTask.output_mode) put("output_mode", outputMode);
+    if (unattended !== editingTask.unattended) put("unattended", unattended);
+    if (planDirty && plan !== null) {
+      const built = planToSchedule(plan);
+      if (built !== null) put("schedule", built);
+    }
+    return { patch, changed };
+  };
+
+  const editChanges = mode === "edit" ? buildEditPatch() : null;
+  const dirty = editChanges === null || editChanges.changed;
+
   const submit = async () => {
-    if (mode === "edit" && task === undefined) return;
+    if (mode === "edit" && editingTask === undefined) return;
     const cleanName = name.trim();
     const cleanPrompt = prompt.trim();
     if (cleanName === "") { setProblem(VALIDATION_COPY.nameRequired); return; }
+    if (cleanName.length > NAME_MAX) { setProblem(VALIDATION_COPY.nameTooLong); return; }
     if (cleanPrompt === "") { setProblem(VALIDATION_COPY.promptRequired); return; }
+    if (cleanPrompt.length > PROMPT_MAX) { setProblem(VALIDATION_COPY.promptTooLong); return; }
     if (spaceId === null) { setProblem(VALIDATION_COPY.spaceRequired); return; }
+    if (expiryOn) {
+      const instant = expiryInstantOf(expiryDate);
+      if (instant === null || Date.parse(instant) <= Date.now()) {
+        setProblem(VALIDATION_COPY.expiryInvalid);
+        return;
+      }
+    }
     let schedule: AutomationSchedule | undefined;
-    if (plan === null) {
-      if (mode === "create") { setProblem(VALIDATION_COPY.planRequired); return; }
-    } else if (mode === "create" || planDirty) {
+    if (mode === "create" || (planDirty && plan !== null)) {
+      if (plan === null) { setProblem(VALIDATION_COPY.planRequired); return; }
       const issue = planProblem(plan);
       if (issue !== null) { setProblem(planProblemMessage(issue)); return; }
       const built = planToSchedule(plan);
       if (built === null) { setProblem(VALIDATION_COPY.planRequired); return; }
-      // 编辑只在用户真正改动计划时提交；未改动不提交，避免重建计划丢字段或过点单次被拒
-      schedule = mode === "edit" ? carryPlanTimezone(built, task?.schedule ?? null) : built;
+      schedule = built;
     }
     setProblem(null);
     setSaving(true);
@@ -132,15 +220,16 @@ export function AutomationTaskDialog({
           space_id: spaceId,
           enabled,
           source: template === undefined ? "blank" : "template",
+          model_id: modelId === "" ? null : modelId,
+          expires_at: expiryOn ? expiryInstantOf(expiryDate) : null,
+          output_mode: outputMode,
+          unattended,
         })
-        : await update.mutateAsync({
-          task_id: task?.id ?? "",
-          name: cleanName,
-          prompt: cleanPrompt,
-          ...(schedule === undefined ? {} : { schedule }),
-          space_id: spaceId,
-          enabled,
-        });
+        : await update.mutateAsync(
+          schedule === undefined
+            ? (editChanges?.patch ?? { task_id: editingTask?.id ?? "" })
+            : { ...(editChanges?.patch ?? { task_id: editingTask?.id ?? "" }), schedule },
+        );
       if (result.status === 201 || result.status === 200) {
         setFailure(null);
         onSaved();
@@ -153,156 +242,220 @@ export function AutomationTaskDialog({
     }
   };
 
-  const spaceOptions: Array<{ value: string; label: string; disabled?: boolean }> =
-    activeSpaces.map((space) => ({ value: space.id, label: space.name }));
-  if (originalSpaceMissing && editingTask !== undefined) {
-    const name = archivedOriginal?.name ?? AUTOMATION_COPY.archivedSpaceUnknown;
-    spaceOptions.push({
-      value: editingTask.space_id,
-      label: `${name}（${AUTOMATION_COPY.archivedSpaceTag}）`,
-      disabled: true,
-    });
-  }
-
   return (
     <Modal
       open={open}
       title={mode === "create" ? AUTOMATION_COPY.createTitle : AUTOMATION_COPY.editTitle}
       onCancel={onClose}
-      onOk={() => void submit()}
-      okText={AUTOMATION_COPY.save}
-      cancelText={AUTOMATION_COPY.cancel}
-      confirmLoading={saving}
+      footer={null}
       destroyOnHidden
-      width={560}
+      width={900}
     >
       <div className="uw-automation-dialog">
-        <Field id="uw-automation-name" label={AUTOMATION_COPY.nameLabel}>
-          <Input
-            id="uw-automation-name"
-            value={name}
-            placeholder={AUTOMATION_COPY.namePlaceholder}
-            onChange={(event) => setName(event.target.value)}
-          />
-        </Field>
-        <Field id="uw-automation-prompt" label={AUTOMATION_COPY.promptLabel}>
-          <Input.TextArea
-            id="uw-automation-prompt"
-            value={prompt}
-            placeholder={AUTOMATION_COPY.promptPlaceholder}
-            autoSize={{ minRows: 4, maxRows: 10 }}
-            onChange={(event) => setPrompt(event.target.value)}
-          />
-        </Field>
-        <div className="uw-automation-plan">
-          <Field id="uw-automation-plan-kind" label={AUTOMATION_COPY.planLabel}>
-            <Select<PlanKind>
-              id="uw-automation-plan-kind"
-              value={plan?.kind}
-              placeholder={AUTOMATION_COPY.planLabel}
-              options={PLAN_KIND_OPTIONS}
-              virtual={false}
-              onChange={(value) => patchPlan({ kind: value })}
+        <div className="uw-automation-dialog-body">
+          <section className="uw-automation-main" aria-label="任务内容">
+            <Input
+              className="uw-automation-name"
+              value={name}
+              placeholder={AUTOMATION_COPY.namePlaceholder}
+              aria-label={AUTOMATION_COPY.nameLabel}
+              onChange={(event) => setName(event.target.value)}
             />
-          </Field>
-          {plan === null && (
-            <p className="uw-automation-field-note">
-              {task?.schedule_text}
-              {task?.schedule_text ? " · " : ""}
-              {AUTOMATION_COPY.keepCurrentPlan}
-            </p>
-          )}
-          {plan !== null && plan.kind !== "interval" && plan.kind !== "once" && (
-            <Field id="uw-automation-plan-time" label={AUTOMATION_COPY.timeLabel}>
-              <Input
-                id="uw-automation-plan-time"
-                type="time"
-                value={plan.time}
-                onChange={(event) => patchPlan({ time: event.target.value })}
-              />
-            </Field>
-          )}
-          {plan?.kind === "weekly" && (
-            <Field id="uw-automation-plan-weekday" label={AUTOMATION_COPY.weekdayLabel}>
-              <Select
-                id="uw-automation-plan-weekday"
-                value={plan.weekday}
-                options={WEEKDAY_OPTIONS}
+            <Input.TextArea
+              className="uw-automation-prompt"
+              value={prompt}
+              placeholder={AUTOMATION_COPY.promptPlaceholder}
+              autoSize={{ minRows: 8, maxRows: 16 }}
+              aria-label={AUTOMATION_COPY.promptLabel}
+              onChange={(event) => setPrompt(event.target.value)}
+            />
+            <div className="uw-automation-main-bar">
+              <label className="uw-automation-bar-field">
+                <span className="uw-automation-bar-label">{AUTOMATION_COPY.spaceLabel}</span>
+                <Select
+                  value={spaceId ?? undefined}
+                  placeholder={AUTOMATION_COPY.spacePlaceholder}
+                  loading={spaces.isPending}
+                  options={spaceOptions}
+                  virtual={false}
+                  aria-label={AUTOMATION_COPY.spaceLabel}
+                  onChange={(value) => setSpaceId(value)}
+                />
+              </label>
+              <label className="uw-automation-bar-field">
+                <span className="uw-automation-bar-label">{AUTOMATION_COPY.modelLabel}</span>
+                <Select
+                  value={modelId}
+                  options={modelOptions}
+                  loading={models.isPending}
+                  virtual={false}
+                  aria-label={AUTOMATION_COPY.modelLabel}
+                  onChange={(value) => setModelId(value)}
+                />
+              </label>
+            </div>
+            {spaces.isError && (
+              <p className="uw-automation-field-note">
+                工作空间加载失败
+                <Button size="small" onClick={() => void spaces.refetch()}>{AUTOMATION_COPY.retry}</Button>
+              </p>
+            )}
+            {originalSpaceMissing && spaceId === editingTask?.space_id && (
+              <p className="uw-automation-field-note">{AUTOMATION_COPY.archivedSpaceNote}</p>
+            )}
+          </section>
+          <aside className="uw-automation-side">
+            <div className="uw-automation-field">
+              <span className="uw-automation-field-label">{AUTOMATION_COPY.positionLabel}</span>
+              <span className="uw-automation-chip">{AUTOMATION_COPY.localRun}</span>
+              <span className="uw-automation-field-note">{AUTOMATION_COPY.localRunHint}</span>
+            </div>
+            <div className="uw-automation-field">
+              <label className="uw-automation-field-label" htmlFor="uw-automation-plan-kind">
+                {AUTOMATION_COPY.planLabel}
+              </label>
+              <Select<PlanKind>
+                id="uw-automation-plan-kind"
+                value={plan?.kind}
+                placeholder={AUTOMATION_COPY.planLabel}
+                options={PLAN_KIND_OPTIONS}
                 virtual={false}
-                onChange={(value) => patchPlan({ weekday: value })}
+                onChange={(value) => patchPlan({ kind: value })}
               />
-            </Field>
-          )}
-          {plan?.kind === "monthly" && (
-            <Field id="uw-automation-plan-day" label={AUTOMATION_COPY.dayOfMonthLabel}>
-              <InputNumber
-                id="uw-automation-plan-day"
-                min={1}
-                max={31}
-                value={plan.dayOfMonth}
-                onChange={(value) => patchPlan({ dayOfMonth: typeof value === "number" ? value : 0 })}
-              />
-            </Field>
-          )}
-          {plan?.kind === "interval" && (
-            <Field id="uw-automation-plan-hours" label={AUTOMATION_COPY.hoursLabel}>
-              <InputNumber
-                id="uw-automation-plan-hours"
-                min={1}
-                max={720}
-                value={plan.hours}
-                onChange={(value) => patchPlan({ hours: typeof value === "number" ? value : 0 })}
-              />
-            </Field>
-          )}
-          {plan?.kind === "once" && (
-            <>
-              <Field id="uw-automation-plan-date" label={AUTOMATION_COPY.dateLabel}>
+              {plan === null && (
+                <p className="uw-automation-field-note">
+                  {task?.schedule_text}
+                  {task?.schedule_text ? " · " : ""}
+                  {AUTOMATION_COPY.keepCurrentPlan}
+                </p>
+              )}
+              {plan !== null && plan.kind !== "interval" && plan.kind !== "once" && (
+                <>
+                  <label className="uw-automation-field-label" htmlFor="uw-automation-plan-time">
+                    {AUTOMATION_COPY.timeLabel}
+                  </label>
+                  <Input
+                    id="uw-automation-plan-time"
+                    type="time"
+                    value={plan.time}
+                    onChange={(event) => patchPlan({ time: event.target.value })}
+                  />
+                  <label className="uw-automation-field-label" htmlFor="uw-automation-plan-timezone">
+                    {AUTOMATION_COPY.timezoneLabel}
+                  </label>
+                  <Select
+                    id="uw-automation-plan-timezone"
+                    value={plan.timezone}
+                    options={timezoneOptions()}
+                    virtual={false}
+                    onChange={(value) => patchPlan({ timezone: value })}
+                  />
+                </>
+              )}
+              {plan?.kind === "weekly" && (
+                <Select
+                  aria-label={AUTOMATION_COPY.weekdayLabel}
+                  value={plan.weekday}
+                  options={WEEKDAY_OPTIONS}
+                  virtual={false}
+                  onChange={(value) => patchPlan({ weekday: value })}
+                />
+              )}
+              {plan?.kind === "monthly" && (
+                <InputNumber
+                  aria-label={AUTOMATION_COPY.dayOfMonthLabel}
+                  min={1}
+                  max={31}
+                  value={plan.dayOfMonth}
+                  onChange={(value) => patchPlan({ dayOfMonth: typeof value === "number" ? value : 0 })}
+                />
+              )}
+              {plan?.kind === "interval" && (
+                <InputNumber
+                  aria-label={AUTOMATION_COPY.hoursLabel}
+                  min={1}
+                  max={720}
+                  value={plan.hours}
+                  onChange={(value) => patchPlan({ hours: typeof value === "number" ? value : 0 })}
+                />
+              )}
+              {plan?.kind === "once" && (
+                <>
+                  <Input
+                    aria-label={AUTOMATION_COPY.dateLabel}
+                    type="date"
+                    value={plan.date}
+                    onChange={(event) => patchPlan({ date: event.target.value })}
+                  />
+                  <Input
+                    aria-label={AUTOMATION_COPY.onceTimeLabel}
+                    type="time"
+                    value={plan.onceTime}
+                    onChange={(event) => patchPlan({ onceTime: event.target.value })}
+                  />
+                </>
+              )}
+            </div>
+            <div className="uw-automation-field">
+              <div className="uw-automation-field-switch">
+                <span className="uw-automation-field-label">{AUTOMATION_COPY.expiryLabel}</span>
+                <Switch
+                  checked={expiryOn}
+                  aria-label={AUTOMATION_COPY.expiryLabel}
+                  onChange={(value) => setExpiryOn(value)}
+                />
+              </div>
+              {expiryOn && (
                 <Input
-                  id="uw-automation-plan-date"
                   type="date"
-                  value={plan.date}
-                  onChange={(event) => patchPlan({ date: event.target.value })}
+                  aria-label={AUTOMATION_COPY.expiryDateLabel}
+                  value={expiryDate}
+                  onChange={(event) => setExpiryDate(event.target.value)}
                 />
-              </Field>
-              <Field id="uw-automation-plan-once-time" label={AUTOMATION_COPY.onceTimeLabel}>
-                <Input
-                  id="uw-automation-plan-once-time"
-                  type="time"
-                  value={plan.onceTime}
-                  onChange={(event) => patchPlan({ onceTime: event.target.value })}
+              )}
+              <span className="uw-automation-field-note">{AUTOMATION_COPY.expiryHint}</span>
+            </div>
+            <div className="uw-automation-field">
+              <span className="uw-automation-field-label">{AUTOMATION_COPY.outputLabel}</span>
+              <Radio.Group
+                value={outputMode}
+                onChange={(event) => setOutputMode(event.target.value as AutomationOutputMode)}
+              >
+                <Radio value="new_session">
+                  {AUTOMATION_COPY.outputIndependent}
+                  <span className="uw-automation-radio-hint">{AUTOMATION_COPY.outputIndependentHint}</span>
+                </Radio>
+                <Radio value="merged">
+                  {AUTOMATION_COPY.outputMerged}
+                  <span className="uw-automation-radio-hint">{AUTOMATION_COPY.outputMergedHint}</span>
+                </Radio>
+              </Radio.Group>
+            </div>
+            <div className="uw-automation-field">
+              <div className="uw-automation-field-switch">
+                <span className="uw-automation-field-label">{AUTOMATION_COPY.authLabel}</span>
+                <Switch
+                  checked={unattended}
+                  aria-label={AUTOMATION_COPY.authLabel}
+                  onChange={(value) => setUnattended(value)}
                 />
-              </Field>
-            </>
-          )}
-        </div>
-        <Field id="uw-automation-space" label={AUTOMATION_COPY.spaceLabel}>
-          <Select
-            id="uw-automation-space"
-            value={spaceId ?? undefined}
-            placeholder={AUTOMATION_COPY.spacePlaceholder}
-            loading={spaces.isPending}
-            options={spaceOptions}
-            onChange={(value) => setSpaceId(value)}
-          />
-          {originalSpaceMissing && spaceId === editingTask?.space_id && (
-            <p className="uw-automation-field-note">{AUTOMATION_COPY.archivedSpaceNote}</p>
-          )}
-          {spaces.isError && (
-            <p className="uw-automation-field-note">
-              工作空间加载失败
-              <Button size="small" onClick={() => void spaces.refetch()}>{AUTOMATION_COPY.retry}</Button>
-            </p>
-          )}
-        </Field>
-        <div className="uw-automation-field uw-automation-field-inline">
-          <Switch
-            checked={enabled}
-            aria-label={AUTOMATION_COPY.enabledLabel}
-            onChange={(value) => setEnabled(value)}
-          />
-          <span className="uw-automation-field-label">{AUTOMATION_COPY.enabledLabel}</span>
-          <span className="uw-automation-field-note">{AUTOMATION_COPY.enabledHint}</span>
+              </div>
+              <span className="uw-automation-field-note">
+                {unattended ? AUTOMATION_COPY.authOnHint : AUTOMATION_COPY.authOffHint}
+              </span>
+            </div>
+            <div className="uw-automation-field">
+              <div className="uw-automation-field-switch">
+                <span className="uw-automation-field-label">{AUTOMATION_COPY.enabledLabel}</span>
+                <Switch
+                  checked={enabled}
+                  aria-label={AUTOMATION_COPY.enabledLabel}
+                  onChange={(value) => setEnabled(value)}
+                />
+              </div>
+              <span className="uw-automation-field-note">{AUTOMATION_COPY.enabledHint}</span>
+            </div>
+          </aside>
         </div>
         {problem !== null && (
           <p role="alert" className="uw-automation-dialog-error">{problem}</p>
@@ -322,6 +475,17 @@ export function AutomationTaskDialog({
             )}
           </div>
         )}
+        <div className="uw-automation-dialog-foot">
+          <Button onClick={onClose}>{AUTOMATION_COPY.cancel}</Button>
+          <Button
+            type="primary"
+            onClick={() => void submit()}
+            loading={saving}
+            disabled={mode === "edit" && !dirty}
+          >
+            {mode === "create" ? AUTOMATION_COPY.create : AUTOMATION_COPY.save}
+          </Button>
+        </div>
       </div>
     </Modal>
   );

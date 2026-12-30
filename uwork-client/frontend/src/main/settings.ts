@@ -69,6 +69,8 @@ export type DeviceSettings = {
   notifications?: { enabled?: boolean; enabled_types?: NotificationType[]; dnd_window?: DndWindow | null };
   /** 对话展示偏好（设备级）：执行时是否自动展开当前步骤详情 */
   chat?: { expand_running_detail?: boolean };
+  /** 定时任务页设备开关（§11.18.1）：保持本机唤醒，默认开 */
+  automation?: { keep_awake?: boolean };
 } & Record<string, unknown>;
 
 export interface LoadResult {
@@ -92,6 +94,7 @@ function defaults(): DeviceSettings {
     shortcuts: { overrides: {}, send_mode: DEFAULT_SEND_MODE },
     notifications: { enabled: true, enabled_types: [...NOTIFICATION_TYPES], dnd_window: null },
     chat: { expand_running_detail: false },
+    automation: { keep_awake: true },
   };
 }
 
@@ -179,7 +182,13 @@ function carryOverV2Keys(parsed: Record<string, unknown>, selection: AppearanceS
     shortcuts: sanitizeShortcuts(parsed.shortcuts),
     notifications: sanitizeNotifications(parsed.notifications),
     chat: sanitizeChat(parsed.chat),
+    automation: sanitizeAutomation(parsed.automation),
   } as DeviceSettings;
+}
+
+function sanitizeAutomation(value: unknown): { keep_awake: boolean } {
+  const source = (typeof value === "object" && value !== null ? value : {}) as Record<string, unknown>;
+  return { keep_awake: source.keep_awake !== false };
 }
 
 /** 读取时逐域归一：非法值回落默认，不牵连其他键域。 */
@@ -301,6 +310,7 @@ export type DeviceSettingsPatch = {
   shortcuts?: { overrides?: ShortcutOverrides; send_mode?: SendMode };
   notifications?: { enabled?: boolean; enabled_types?: NotificationType[]; dnd_window?: DndWindow | null };
   chat?: { expand_running_detail?: boolean };
+  automation?: { keep_awake?: boolean };
 } & Record<string, unknown>;
 
 /**
@@ -486,6 +496,14 @@ export function saveDeviceSettings(
     next.chat = {
       expand_running_detail: value ?? currentChat.expand_running_detail,
     };
+  }
+  if (patch.automation !== undefined) {
+    const value = patch.automation.keep_awake;
+    if (value !== undefined && typeof value !== "boolean") {
+      throw new Error("保持本机唤醒须为布尔值");
+    }
+    const currentAutomation = sanitizeAutomation(current.automation);
+    next.automation = { keep_awake: value ?? currentAutomation.keep_awake };
   }
   if (patch.notifications !== undefined) {
     if (patch.notifications.enabled !== undefined && typeof patch.notifications.enabled !== "boolean") {

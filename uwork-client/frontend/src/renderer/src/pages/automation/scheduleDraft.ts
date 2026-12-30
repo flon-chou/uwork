@@ -1,7 +1,7 @@
 /**
  * 计划选择器模型 ↔ 内核三型计划的映射（§10.2）。
  * 界面只暴露「每天／工作日／每周某天／每月某日／每隔 N 小时／指定日期时间」六种人读形态；
- * 创建时不携带时区（由内核按本机系统时区补齐），编辑日历计划时沿用原时区。
+ * 日历计划带时区（默认本机时区），间隔与单次不需要时区。
  */
 
 import type { AutomationSchedule } from "../../api";
@@ -22,9 +22,36 @@ export interface PlanDraft {
   date: string;
   /** HH:mm（指定日期时间） */
   onceTime: string;
+  /** IANA 时区（日历型；默认本机时区） */
+  timezone: string;
 }
 
 export type PlanProblem = "time" | "date" | "hours" | "day";
+
+/** 本机时区（IANA）。 */
+export function localZone(): string {
+  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  return typeof zone === "string" && zone !== "" ? zone : "UTC";
+}
+
+const COMMON_ZONES = [
+  "Asia/Shanghai",
+  "Asia/Hong_Kong",
+  "Asia/Taipei",
+  "Asia/Tokyo",
+  "Asia/Singapore",
+  "Europe/London",
+  "America/New_York",
+  "America/Los_Angeles",
+  "UTC",
+];
+
+/** 时区选项（本机时区始终在列）。 */
+export function timezoneOptions(): { value: string; label: string }[] {
+  const local = localZone();
+  const zones = COMMON_ZONES.includes(local) ? COMMON_ZONES : [local, ...COMMON_ZONES];
+  return zones.map((zone) => ({ value: zone, label: zone }));
+}
 
 export function emptyPlan(): PlanDraft {
   return {
@@ -35,6 +62,7 @@ export function emptyPlan(): PlanDraft {
     hours: 6,
     date: "",
     onceTime: "09:00",
+    timezone: localZone(),
   };
 }
 
@@ -120,7 +148,11 @@ export function planFromSchedule(schedule: AutomationSchedule | null): PlanDraft
   if (month !== "*") return null;
   const moment = clockFields(hour, minute);
   if (moment === null) return null;
-  const base = { ...emptyPlan(), time: `${pad(moment.hour)}:${pad(moment.minute)}` };
+  const base = {
+    ...emptyPlan(),
+    time: `${pad(moment.hour)}:${pad(moment.minute)}`,
+    timezone: schedule.timezone ?? localZone(),
+  };
   if (day === "*" && weekday === "*") return { ...base, kind: "daily" };
   if (day === "*" && WORKDAY_TOKENS.includes(weekday.toLowerCase())) return { ...base, kind: "workday" };
   if (day === "*" && WEEKDAY_TOKENS[weekday.toLowerCase()] !== undefined) {
@@ -145,31 +177,17 @@ export function planToSchedule(plan: PlanDraft): AutomationSchedule | null {
   const moment = clock(plan.time);
   if (moment === null) return null;
   const base = `${moment.minute} ${moment.hour}`;
+  const timezone = plan.timezone.trim() === "" ? localZone() : plan.timezone;
   switch (plan.kind) {
     case "daily":
-      return { type: "calendar", cron: `${base} * * *` };
+      return { type: "calendar", cron: `${base} * * *`, timezone };
     case "workday":
-      return { type: "calendar", cron: `${base} * * 1-5` };
+      return { type: "calendar", cron: `${base} * * 1-5`, timezone };
     case "weekly":
-      return { type: "calendar", cron: `${base} * * ${plan.weekday}` };
+      return { type: "calendar", cron: `${base} * * ${plan.weekday}`, timezone };
     case "monthly":
-      return { type: "calendar", cron: `${base} ${plan.dayOfMonth} * *` };
+      return { type: "calendar", cron: `${base} ${plan.dayOfMonth} * *`, timezone };
   }
-}
-
-/**
- * 编辑日历计划时沿用原时区。
- * 选择器只回显与时区无关的墙上时间；重建计划若不带上原时区，内核会按本机补齐，
- * 导致只改名称或改时间就静默换到另一个时区。
- */
-export function carryPlanTimezone(
-  built: AutomationSchedule,
-  original: AutomationSchedule | null,
-): AutomationSchedule {
-  if (built.type === "calendar" && original?.type === "calendar" && original.timezone !== undefined) {
-    return { ...built, timezone: original.timezone };
-  }
-  return built;
 }
 
 /** 草稿缺项或取值非法时的原因（供界面给用户语言提示）。 */

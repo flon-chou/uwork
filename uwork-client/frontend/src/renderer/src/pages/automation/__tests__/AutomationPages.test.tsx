@@ -1,6 +1,6 @@
-// 定时任务界面判据（client-ui §128–§130、§192）：列表卡、空态三入口、模板画廊、
-// 创建/编辑弹窗计划选择器、删除二次确认、执行记录抽屉与「补跑一次」、已删除只读分区、
-// 「在对话中创建」预填不自动发送、界面零技术词。
+// 定时任务界面判据（client-ui §128–§130、§192）：三页签、列表卡与搜索筛选、
+// 创建/编辑弹窗（两栏、模型设置/到期日期/任务输出/执行授权）、执行记录时间轴与「补跑一次」、
+// 「在会话中创建」预填不自动发送、界面零技术词。
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { App as AntdApp } from "antd";
@@ -13,13 +13,14 @@ import type {
   AutomationTaskView,
   AutomationTemplateView,
 } from "../../../api";
-import { AUTOMATION_GUIDE_TEXT } from "../../../copy/automation";
+import { AUTOMATION_GUIDE_TEXT, expiryInstantOf } from "../../../copy/automation";
 import AutomationListPage from "../AutomationListPage";
+import AutomationRunsPage from "../AutomationRunsPage";
 import AutomationTemplatePage from "../AutomationTemplatePage";
 
 const ok = (body: Record<string, unknown>) => Promise.resolve({ status: 200, body });
 
-// antd 对两字中文按钮插入空格（重 试／取 消／保 存／删 除），可访问名按正则匹配
+// antd 对两字中文按钮插入空格（创 建／保 存／取 消／重 试），可访问名按正则匹配
 const button = (label: string) => new RegExp(label.split("").join("\\s*"));
 
 const task = (overrides: Partial<AutomationTaskView> = {}): AutomationTaskView => ({
@@ -32,6 +33,10 @@ const task = (overrides: Partial<AutomationTaskView> = {}): AutomationTaskView =
   enabled: true,
   revision: 1,
   next_due_at: "2026-12-31T04:30:00Z",
+  model_id: null,
+  expires_at: null,
+  output_mode: "new_session",
+  unattended: true,
   created_at: "2026-12-30T00:00:00Z",
   updated_at: "2026-12-30T00:00:00Z",
   ...overrides,
@@ -39,6 +44,9 @@ const task = (overrides: Partial<AutomationTaskView> = {}): AutomationTaskView =
 
 const occurrence = (overrides: Partial<AutomationOccurrenceView> = {}): AutomationOccurrenceView => ({
   id: "occ-1",
+  task_id: "task-1",
+  task_name: "每日公文摘要",
+  task_deleted: false,
   trigger_type: "scheduled",
   planned_at: "2026-12-30T04:30:00Z",
   started_at: "2026-12-30T04:30:05Z",
@@ -68,10 +76,10 @@ function stubBridge(options: {
   tasks?: AutomationTaskView[];
   deleted?: AutomationTaskView[];
   occurrences?: AutomationOccurrenceView[];
-  occurrenceTotal?: number;
   archivedSpaces?: Array<{ id: string; name: string }>;
   templates?: AutomationTemplateView[];
   listStatus?: number;
+  keepAwake?: boolean;
 } = {}) {
   const calls = {
     list: vi.fn(async (includeDeleted?: boolean) => {
@@ -86,14 +94,20 @@ function stubBridge(options: {
     })),
     update: vi.fn(async (_input: Record<string, unknown>) => ok(task() as unknown as Record<string, unknown>)),
     remove: vi.fn(async (_taskId: string) => ({ status: 204, body: {} })),
-    occurrences: vi.fn(async (input: { task_id: string; limit?: number; offset?: number }) => {
-      const all = options.occurrences ?? [];
-      const offset = input.offset ?? 0;
+    occurrences: vi.fn(async (input: {
+      limit?: number;
+      before?: string;
+      task_id?: string;
+      status?: string;
+    }) => {
+      let all = options.occurrences ?? [];
+      if (input.task_id !== undefined) all = all.filter((item) => item.task_id === input.task_id);
+      if (input.status !== undefined) all = all.filter((item) => item.status === input.status);
+      const start = input.before === undefined ? 0 : Number(input.before);
       const limit = input.limit ?? 50;
-      return ok({
-        occurrences: all.slice(offset, offset + limit),
-        total: options.occurrenceTotal ?? all.length,
-      });
+      const page = all.slice(start, start + limit);
+      const next = start + limit < all.length ? String(start + limit) : null;
+      return ok({ occurrences: page, total: all.length, next_cursor: next });
     }),
     rerun: vi.fn(async (_input: {
       task_id: string;
@@ -101,6 +115,8 @@ function stubBridge(options: {
       idempotency_id: string;
     }) => ok(occurrence({ id: "occ-2", trigger_type: "manual" }) as unknown as Record<string, unknown>)),
     templates: vi.fn(async () => ok({ templates: options.templates ?? [template()] })),
+    getKeepAwake: vi.fn(async () => ok({ keep_awake: options.keepAwake ?? true })),
+    setKeepAwake: vi.fn(async (enabled: boolean) => ok({ keep_awake: enabled })),
   };
   const workspace = {
     list: vi.fn(async () => ok({
@@ -127,8 +143,17 @@ function stubBridge(options: {
     })),
     send: vi.fn(async () => ok({ status: "prepared" })),
   };
-  vi.stubGlobal("uwork", { automation: calls, workspace, chat });
-  return { calls, workspace, chat };
+  const settings = {
+    models: vi.fn(async () => ({
+      overlay_available: true,
+      models: [
+        { model_id: "minimax/MiniMax-M4", label: "MiniMax-M4", is_available: true },
+        { model_id: "minimax/DeepSeek-Flash", label: "DeepSeek-Flash", is_available: true },
+      ],
+    })),
+  };
+  vi.stubGlobal("uwork", { automation: calls, workspace, chat, settings });
+  return { calls, workspace, chat, settings };
 }
 
 function ChatProbe() {
@@ -151,7 +176,9 @@ function renderPages(route = "/automations") {
           <Routes>
             <Route path="/automations" element={<AutomationListPage />} />
             <Route path="/automations/templates" element={<AutomationTemplatePage />} />
+            <Route path="/automations/runs" element={<AutomationRunsPage />} />
             <Route path="/chat" element={<ChatProbe />} />
+            <Route path="/chat/:sessionId/:agentId" element={<ChatProbe />} />
           </Routes>
         </MemoryRouter>
       </AntdApp>
@@ -159,15 +186,19 @@ function renderPages(route = "/automations") {
   );
 }
 
-async function openCreateDialog(entry: "blank" | "template" = "blank") {
-  await userEvent.click(await screen.findByRole("button", { name: "新建定时任务" }));
-  await userEvent.click(await screen.findByRole("menuitem", {
-    name: entry === "blank" ? "空白创建" : "从模板创建",
-  }));
+async function openCreateDialog() {
+  await userEvent.click(await screen.findByRole("button", { name: /新建定时任务/ }));
+  await userEvent.click(await screen.findByRole("menuitem", { name: /空白创建/ }));
   return screen.findByRole("dialog");
 }
 
-const FORBIDDEN = /cron|表达式|调度器|触发器|模型|提示词|occurrence|来源|维度|索引|集合|块数|分块|解析|嵌入|向量/i;
+async function openEditDialog() {
+  await userEvent.click(await screen.findByLabelText("更多操作 每日公文摘要"));
+  await userEvent.click(await screen.findByRole("menuitem", { name: /编辑/ }));
+  return screen.findByRole("dialog");
+}
+
+const FORBIDDEN = /cron|表达式|调度器|触发器|提示词|occurrence|来源|维度|索引|集合|块数|分块|解析|嵌入|向量/i;
 
 beforeEach(() => {
   vi.stubGlobal("matchMedia", vi.fn().mockImplementation(() => ({
@@ -180,7 +211,21 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe("定时任务列表（client-ui §128）", () => {
+describe("定时任务页签与列表（client-ui §128）", () => {
+  it("页头有刷新与三项下拉，三页签可切换", async () => {
+    stubBridge();
+    renderPages();
+    expect(await screen.findByRole("heading", { name: "定时任务" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "定时任务" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "模板" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "执行记录" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "刷新" })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: /新建定时任务/ }));
+    expect(await screen.findByRole("menuitem", { name: /空白创建/ })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: /从模板创建/ })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: /在会话中创建/ })).toBeInTheDocument();
+  });
+
   it("卡片展示名称、启用开关、指令摘要、人读计划与状态行，界面零技术词", async () => {
     stubBridge();
     renderPages();
@@ -194,20 +239,38 @@ describe("定时任务列表（client-ui §128）", () => {
     expect(document.body.textContent ?? "").not.toMatch(FORBIDDEN);
   });
 
-  it("停用任务的状态行只显示已暂停", async () => {
-    stubBridge({ tasks: [task({ enabled: false, next_due_at: null })] });
+  it("停用显示已暂停，过期显示已到期", async () => {
+    stubBridge({
+      tasks: [
+        task({ id: "task-paused", name: "已暂停任务", enabled: false, next_due_at: null }),
+        task({ id: "task-expired", name: "到期任务", expires_at: "2026-01-01T00:00:00Z" }),
+      ],
+    });
     renderPages();
-    const card = await screen.findByTestId("automation-card");
-    expect(within(card).getByText("已暂停")).toBeInTheDocument();
+    const cards = await screen.findAllByTestId("automation-card");
+    expect(within(cards[0]).getByText("已暂停")).toBeInTheDocument();
+    expect(within(cards[1]).getByText(/已到期 · .+ 后不再执行/)).toBeInTheDocument();
   });
 
-  it("空态给安静文字与三入口", async () => {
+  it("搜索与状态筛选可过滤，空结果给清除筛选", async () => {
+    stubBridge();
+    renderPages();
+    await screen.findByTestId("automation-card");
+    await userEvent.type(screen.getByLabelText("搜索定时任务"), "不存在的关键词");
+    expect(await screen.findByText("没有匹配的定时任务")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: /清除筛选/ }));
+    expect(await screen.findByTestId("automation-card")).toBeInTheDocument();
+    await userEvent.click(screen.getByText("已暂停"));
+    expect(await screen.findByText("没有匹配的定时任务")).toBeInTheDocument();
+  });
+
+  it("空态给安静文字与三入口（在会话中创建）", async () => {
     stubBridge({ tasks: [] });
     renderPages();
     expect(await screen.findByText("还没有定时任务")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "空白创建" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "从模板创建" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "在对话中创建" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /空白创建/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /从模板创建/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /在会话中创建/ })).toBeInTheDocument();
   });
 
   it("读取失败给行内错误与重试，不伪装成空态", async () => {
@@ -218,20 +281,11 @@ describe("定时任务列表（client-ui §128）", () => {
     await waitFor(() => expect(calls.list.mock.calls.length).toBeGreaterThan(1));
   });
 
-  it("页头唯一动作展开三项入口", async () => {
-    stubBridge();
-    renderPages();
-    await userEvent.click(await screen.findByRole("button", { name: "新建定时任务" }));
-    expect(await screen.findByRole("menuitem", { name: "空白创建" })).toBeInTheDocument();
-    expect(screen.getByRole("menuitem", { name: "从模板创建" })).toBeInTheDocument();
-    expect(screen.getByRole("menuitem", { name: "在对话中创建" })).toBeInTheDocument();
-  });
-
-  it("「在对话中创建」进入新建会话草稿并预填引导语，不自动发送", async () => {
+  it("「在会话中创建」进入新建会话草稿并预填引导语，不自动发送", async () => {
     const { chat } = stubBridge();
     renderPages();
-    await userEvent.click(await screen.findByRole("button", { name: "新建定时任务" }));
-    await userEvent.click(await screen.findByRole("menuitem", { name: "在对话中创建" }));
+    await userEvent.click(await screen.findByRole("button", { name: /新建定时任务/ }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: /在会话中创建/ }));
     const probe = await screen.findByTestId("chat-probe");
     expect(probe).toHaveTextContent("/chat");
     expect(probe.textContent).toContain("newDraft");
@@ -243,108 +297,112 @@ describe("定时任务列表（client-ui §128）", () => {
     const { calls } = stubBridge();
     renderPages();
     await userEvent.click(await screen.findByLabelText("更多操作 每日公文摘要"));
-    await userEvent.click(await screen.findByRole("menuitem", { name: "删除" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: /删除/ }));
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByText(/历史执行记录与会话仍保留/)).toBeInTheDocument();
     expect(within(dialog).getByRole("button", { name: button("取消") })).toHaveFocus();
     await userEvent.click(within(dialog).getByRole("button", { name: button("删除") }));
     await waitFor(() => expect(calls.remove).toHaveBeenCalledWith("task-1"));
   });
+
+  it("保持本机唤醒开关读写设备设置", async () => {
+    const { calls } = stubBridge({ keepAwake: true });
+    renderPages();
+    const toggle = await screen.findByRole("switch", { name: "保持本机唤醒" });
+    await userEvent.click(toggle);
+    await waitFor(() => expect(calls.setKeepAwake).toHaveBeenCalledWith(false));
+  });
 });
 
-describe("创建/编辑弹窗计划选择器（client-ui §128）", () => {
-  it("空白创建把「工作日＋时间」映射为日历计划并标注来源", async () => {
+describe("创建/编辑弹窗（client-ui §128）", () => {
+  it("空白创建默认提交缺省字段，工作日＋时间映射为日历计划", async () => {
     const { calls } = stubBridge();
     renderPages();
     const dialog = await openCreateDialog();
     await userEvent.type(within(dialog).getByLabelText("任务名称"), "每周复盘");
     await userEvent.type(within(dialog).getByLabelText("任务指令"), "请整理本周完成事项。");
-    await userEvent.click(within(dialog).getByLabelText("运行时间"));
-    await userEvent.click(await screen.findByRole("option", { name: "工作日" }));
+    await userEvent.click(within(dialog).getByLabelText("计划时间"));
+    await userEvent.click(await screen.findByTitle("工作日"));
     fireEvent.change(within(dialog).getByLabelText("时间"), { target: { value: "12:30" } });
-    await userEvent.click(within(dialog).getByRole("button", { name: button("保存") }));
+    await userEvent.click(within(dialog).getByRole("button", { name: button("创建") }));
     await waitFor(() => expect(calls.create).toHaveBeenCalledTimes(1));
-    expect(calls.create.mock.calls[0][0]).toMatchObject({
+    const payload = calls.create.mock.calls[0][0];
+    expect(payload).toMatchObject({
       name: "每周复盘",
       prompt: "请整理本周完成事项。",
       schedule: { type: "calendar", cron: "30 12 * * 1-5" },
       space_id: "sp-default",
       enabled: true,
       source: "blank",
+      model_id: null,
+      expires_at: null,
+      output_mode: "new_session",
+      unattended: true,
     });
+    expect(typeof (payload.schedule as { timezone?: string }).timezone).toBe("string");
+    expect(document.body.textContent ?? "").not.toMatch(FORBIDDEN);
   });
 
-  it("每隔 N 小时映射为间隔计划", async () => {
+  it("每隔 N 小时映射为间隔计划；缺项给用户语言提示且不提交", async () => {
     const { calls } = stubBridge();
     renderPages();
     const dialog = await openCreateDialog();
     await userEvent.type(within(dialog).getByLabelText("任务名称"), "巡检");
     await userEvent.type(within(dialog).getByLabelText("任务指令"), "请检查待办。");
-    await userEvent.click(within(dialog).getByLabelText("运行时间"));
-    await userEvent.click(await screen.findByRole("option", { name: "每隔 N 小时" }));
+    await userEvent.click(within(dialog).getByLabelText("计划时间"));
+    await userEvent.click(await screen.findByTitle("每隔 N 小时"));
+    fireEvent.change(within(dialog).getByLabelText("间隔小时数"), { target: { value: "" } });
+    await userEvent.click(within(dialog).getByRole("button", { name: button("创建") }));
+    expect(calls.create).not.toHaveBeenCalled();
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("请填写大于 0 的整数小时数。");
     fireEvent.change(within(dialog).getByLabelText("间隔小时数"), { target: { value: "3" } });
-    await userEvent.click(within(dialog).getByRole("button", { name: button("保存") }));
+    await userEvent.click(within(dialog).getByRole("button", { name: button("创建") }));
     await waitFor(() => expect(calls.create).toHaveBeenCalledTimes(1));
     expect(calls.create.mock.calls[0][0]).toMatchObject({
       schedule: { type: "interval", every_seconds: 10800 },
     });
   });
 
-  it("间隔小时数缺项时给用户语言提示且不提交", async () => {
-    const { calls } = stubBridge();
+  it("模型设置、到期日期、任务输出与执行授权随创建提交", async () => {
+    const { calls, settings } = stubBridge();
     renderPages();
     const dialog = await openCreateDialog();
-    await userEvent.type(within(dialog).getByLabelText("任务名称"), "巡检");
-    await userEvent.type(within(dialog).getByLabelText("任务指令"), "请检查待办。");
-    await userEvent.click(within(dialog).getByLabelText("运行时间"));
-    await userEvent.click(await screen.findByRole("option", { name: "每隔 N 小时" }));
-    fireEvent.change(within(dialog).getByLabelText("间隔小时数"), { target: { value: "" } });
-    await userEvent.click(within(dialog).getByRole("button", { name: button("保存") }));
-    expect(calls.create).not.toHaveBeenCalled();
-    expect(await within(dialog).findByRole("alert")).toHaveTextContent("请填写大于 0 的整数小时数。");
+    await waitFor(() => expect(settings.models).toHaveBeenCalled());
+    await userEvent.type(within(dialog).getByLabelText("任务名称"), "选型任务");
+    await userEvent.type(within(dialog).getByLabelText("任务指令"), "请对比三个方案。");
+    await userEvent.click(within(dialog).getByLabelText("模型设置"));
+    await userEvent.click(await screen.findByTitle("DeepSeek-Flash"));
+    await userEvent.click(within(dialog).getByRole("switch", { name: "设置到期日期" }));
+    fireEvent.change(within(dialog).getByLabelText("到期日期"), { target: { value: "2027-01-31" } });
+    await userEvent.click(within(dialog).getByRole("radio", { name: /合并任务输出/ }));
+    await userEvent.click(within(dialog).getByRole("switch", { name: "执行授权" }));
+    await userEvent.click(within(dialog).getByRole("button", { name: button("创建") }));
+    await waitFor(() => expect(calls.create).toHaveBeenCalledTimes(1));
+    expect(calls.create.mock.calls[0][0]).toMatchObject({
+      model_id: "minimax/DeepSeek-Flash",
+      expires_at: expiryInstantOf("2027-01-31"),
+      output_mode: "merged",
+      unattended: false,
+    });
   });
 
-  it("编辑弹窗预填现有名称与指令，保存按任务标识提交", async () => {
+  it("编辑无改动时禁用保存；只改名称不提交计划与其他字段", async () => {
     const { calls } = stubBridge();
     renderPages();
-    await userEvent.click(await screen.findByLabelText("更多操作 每日公文摘要"));
-    await userEvent.click(await screen.findByRole("menuitem", { name: "编辑" }));
-    const dialog = await screen.findByRole("dialog");
-    expect(within(dialog).getByLabelText("任务名称")).toHaveValue("每日公文摘要");
-    expect(within(dialog).getByLabelText("任务指令")).toHaveValue("请汇总今天的公文要点，整理成三条。");
-    await userEvent.click(within(dialog).getByRole("button", { name: button("保存") }));
-    await waitFor(() => expect(calls.update).toHaveBeenCalledTimes(1));
-    const payload = calls.update.mock.calls[0][0];
-    expect(payload).toMatchObject({
-      task_id: "task-1",
-      name: "每日公文摘要",
-      space_id: "sp-default",
-    });
-    expect(payload).not.toHaveProperty("schedule");
-  });
-
-  it("编辑日历任务只改名称不提交计划，保留非本机时区", async () => {
-    const { calls } = stubBridge({
-      tasks: [task({
-        schedule: { type: "calendar", cron: "0 9 * * *", timezone: "Asia/Tokyo" },
-        schedule_text: "每天 09:00",
-      })],
-    });
-    renderPages();
-    await userEvent.click(await screen.findByLabelText("更多操作 每日公文摘要"));
-    await userEvent.click(await screen.findByRole("menuitem", { name: "编辑" }));
-    const dialog = await screen.findByRole("dialog");
+    const dialog = await openEditDialog();
+    expect(within(dialog).getByRole("button", { name: button("保存") })).toBeDisabled();
     const name = within(dialog).getByLabelText("任务名称");
     await userEvent.clear(name);
-    await userEvent.type(name, "东京早报");
-    await userEvent.click(within(dialog).getByRole("button", { name: button("保存") }));
+    await userEvent.type(name, "每日公文摘要（改）");
+    const save = within(dialog).getByRole("button", { name: button("保存") });
+    expect(save).toBeEnabled();
+    await userEvent.click(save);
     await waitFor(() => expect(calls.update).toHaveBeenCalledTimes(1));
     const payload = calls.update.mock.calls[0][0];
-    expect(payload).toMatchObject({ task_id: "task-1", name: "东京早报" });
-    expect(payload).not.toHaveProperty("schedule");
+    expect(payload).toEqual({ task_id: "task-1", name: "每日公文摘要（改）" });
   });
 
-  it("编辑改动运行时间时提交新计划并沿用原时区", async () => {
+  it("编辑日历任务改时间沿用原时区，改回同名不提交计划", async () => {
     const { calls } = stubBridge({
       tasks: [task({
         schedule: { type: "calendar", cron: "0 9 * * *", timezone: "Asia/Tokyo" },
@@ -352,38 +410,13 @@ describe("创建/编辑弹窗计划选择器（client-ui §128）", () => {
       })],
     });
     renderPages();
-    await userEvent.click(await screen.findByLabelText("更多操作 每日公文摘要"));
-    await userEvent.click(await screen.findByRole("menuitem", { name: "编辑" }));
-    const dialog = await screen.findByRole("dialog");
+    const dialog = await openEditDialog();
     fireEvent.change(within(dialog).getByLabelText("时间"), { target: { value: "10:30" } });
     await userEvent.click(within(dialog).getByRole("button", { name: button("保存") }));
     await waitFor(() => expect(calls.update).toHaveBeenCalledTimes(1));
     expect(calls.update.mock.calls[0][0]).toMatchObject({
       task_id: "task-1",
       schedule: { type: "calendar", cron: "30 10 * * *", timezone: "Asia/Tokyo" },
-    });
-  });
-
-  it("编辑绑定已归档工作空间的任务时保留原绑定并给出提示", async () => {
-    const { calls } = stubBridge({
-      tasks: [task({ space_id: "sp-archived" })],
-      archivedSpaces: [{ id: "sp-archived", name: "旧项目" }],
-    });
-    renderPages();
-    await userEvent.click(await screen.findByLabelText("更多操作 每日公文摘要"));
-    await userEvent.click(await screen.findByRole("menuitem", { name: "编辑" }));
-    const dialog = await screen.findByRole("dialog");
-    expect(within(dialog).getByText("原工作空间已归档，保存时保持不变；如需更换请选择其他工作空间。")).toBeInTheDocument();
-    expect(await within(dialog).findByText("旧项目（已归档）")).toBeInTheDocument();
-    const name = within(dialog).getByLabelText("任务名称");
-    await userEvent.clear(name);
-    await userEvent.type(name, "归档改名");
-    await userEvent.click(within(dialog).getByRole("button", { name: button("保存") }));
-    await waitFor(() => expect(calls.update).toHaveBeenCalledTimes(1));
-    expect(calls.update.mock.calls[0][0]).toMatchObject({
-      task_id: "task-1",
-      name: "归档改名",
-      space_id: "sp-archived",
     });
   });
 
@@ -396,9 +429,7 @@ describe("创建/编辑弹窗计划选择器（client-ui §128）", () => {
       })],
     });
     renderPages();
-    await userEvent.click(await screen.findByLabelText("更多操作 每日公文摘要"));
-    await userEvent.click(await screen.findByRole("menuitem", { name: "编辑" }));
-    const dialog = await screen.findByRole("dialog");
+    const dialog = await openEditDialog();
     const name = within(dialog).getByLabelText("任务名称");
     await userEvent.clear(name);
     await userEvent.type(name, "过期提醒");
@@ -408,14 +439,34 @@ describe("创建/编辑弹窗计划选择器（client-ui §128）", () => {
     expect(payload).toMatchObject({ task_id: "task-1", name: "过期提醒" });
     expect(payload).not.toHaveProperty("schedule");
   });
+
+  it("编辑绑定已归档工作空间的任务时保留原绑定并给出提示", async () => {
+    const { calls } = stubBridge({
+      tasks: [task({ space_id: "sp-archived" })],
+      archivedSpaces: [{ id: "sp-archived", name: "旧项目" }],
+    });
+    renderPages();
+    const dialog = await openEditDialog();
+    expect(await within(dialog).findByText("原工作空间已归档，保存保持不变")).toBeInTheDocument();
+    expect(await within(dialog).findByTitle("旧项目（已归档）")).toBeInTheDocument();
+    const name = within(dialog).getByLabelText("任务名称");
+    await userEvent.clear(name);
+    await userEvent.type(name, "归档改名");
+    await userEvent.click(within(dialog).getByRole("button", { name: button("保存") }));
+    await waitFor(() => expect(calls.update).toHaveBeenCalledTimes(1));
+    expect(calls.update.mock.calls[0][0]).toMatchObject({
+      task_id: "task-1",
+      name: "归档改名",
+    });
+  });
 });
 
-describe("模板画廊（client-ui §129）", () => {
-  it("点选模板返回列表并打开同一创建弹窗预填名称、指令与计划", async () => {
+describe("模板页签（client-ui §129）", () => {
+  it("点选模板回到列表并打开同一创建弹窗预填名称、指令与计划", async () => {
     stubBridge({ templates: [template()] });
     renderPages("/automations/templates");
-    expect(await screen.findByText("从模板添加")).toBeInTheDocument();
-    await userEvent.click(await screen.findByRole("button", { name: /每日 AI 新闻推送/ }));
+    const card = await screen.findByRole("button", { name: /每日 AI 新闻推送/ });
+    await userEvent.click(card);
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByLabelText("任务名称")).toHaveValue("每日 AI 新闻推送");
     expect(within(dialog).getByLabelText("任务指令")).toHaveValue("请汇总过去 24 小时的重要新闻。");
@@ -439,56 +490,62 @@ describe("模板画廊（client-ui §129）", () => {
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByLabelText("日期")).toHaveValue("");
     expect(within(dialog).getByLabelText("时间")).toHaveValue("");
-    await userEvent.click(within(dialog).getByRole("button", { name: button("保存") }));
+    await userEvent.click(within(dialog).getByRole("button", { name: button("创建") }));
     expect(calls.create).not.toHaveBeenCalled();
     expect(await within(dialog).findByRole("alert")).toHaveTextContent("请选择有效的日期和时间。");
   });
 });
 
-describe("执行记录抽屉（client-ui §128）", () => {
-  it("展示状态词、计划时间、耗时、排队、消耗积分与结论，并可打开原会话", async () => {
+describe("执行记录页签（client-ui §128）", () => {
+  it("按天分组展示状态、耗时、积分、结论，并可打开原会话", async () => {
     stubBridge({ occurrences: [occurrence()] });
-    renderPages();
-    await userEvent.click(await screen.findByLabelText("更多操作 每日公文摘要"));
-    await userEvent.click(await screen.findByRole("menuitem", { name: "执行记录" }));
-    const row = await screen.findByTestId("automation-occurrence");
+    renderPages("/automations/runs");
+    const row = await screen.findByTestId("automation-run");
+    expect(screen.getByText(/12月30日/)).toBeInTheDocument();
     expect(within(row).getByText("已完成")).toBeInTheDocument();
-    expect(within(row).getByText(/耗时/)).toBeInTheDocument();
-    expect(within(row).getByText("排队 5 秒")).toBeInTheDocument();
-    expect(within(row).getByText("消耗积分 12")).toBeInTheDocument();
+    expect(within(row).getByText(/耗时 1 分 20 秒/)).toBeInTheDocument();
+    expect(within(row).getByText(/消耗积分 12/)).toBeInTheDocument();
     expect(within(row).getByText(/已汇总三条要点/)).toBeInTheDocument();
-    expect(within(row).getByRole("button", { name: "打开原会话" })).toBeInTheDocument();
+    await userEvent.click(within(row).getByRole("button", { name: "打开原会话" }));
+    expect(await screen.findByTestId("chat-probe")).toHaveTextContent("/chat/sess-1/agent-1");
     expect(document.body.textContent ?? "").not.toMatch(FORBIDDEN);
   });
 
-  it("执行记录超过一页时显示总数并可加载更早记录", async () => {
-    const many = Array.from({ length: 51 }, (_, index) => occurrence({ id: `occ-${index + 1}` }));
-    const { calls } = stubBridge({ occurrences: many });
+  it("任务卡片「执行记录」跳到执行记录页签并带上任务筛选", async () => {
+    const { calls } = stubBridge({ occurrences: [occurrence()] });
     renderPages();
     await userEvent.click(await screen.findByLabelText("更多操作 每日公文摘要"));
-    await userEvent.click(await screen.findByRole("menuitem", { name: "执行记录" }));
-    expect(await screen.findByText("共 51 条记录")).toBeInTheDocument();
-    expect(screen.getAllByTestId("automation-occurrence")).toHaveLength(50);
-    await userEvent.click(screen.getByRole("button", { name: button("加载更多") }));
-    await waitFor(() => expect(calls.occurrences).toHaveBeenCalledTimes(2));
-    expect(calls.occurrences.mock.calls[1][0]).toMatchObject({ limit: 50, offset: 50 });
-    await waitFor(() => expect(screen.getAllByTestId("automation-occurrence")).toHaveLength(51));
-    expect(screen.queryByRole("button", { name: button("加载更多") })).toBeNull();
+    await userEvent.click(await screen.findByRole("menuitem", { name: /执行记录/ }));
+    expect(await screen.findByTestId("automation-run")).toBeInTheDocument();
+    expect(calls.occurrences.mock.calls.some((call) => call[0].task_id === "task-1")).toBe(true);
   });
 
-  it("已错过记录补跑一次：在途与成功后禁用，重复点击只创建一次", async () => {
+  it("超过一页时显示总数并用游标加载更早记录", async () => {
+    const many = Array.from({ length: 51 }, (_, index) => occurrence({ id: `occ-${index + 1}` }));
+    const { calls } = stubBridge({ occurrences: many });
+    renderPages("/automations/runs");
+    expect(await screen.findByText("共 51 条")).toBeInTheDocument();
+    expect(screen.getAllByTestId("automation-run")).toHaveLength(50);
+    await userEvent.click(screen.getByRole("button", { name: button("加载更多") }));
+    await waitFor(() => expect(calls.occurrences).toHaveBeenCalledTimes(2));
+    expect(calls.occurrences.mock.calls[1][0]).toMatchObject({ limit: 50, before: "50" });
+    await waitFor(() => expect(screen.getAllByTestId("automation-run")).toHaveLength(51));
+    expect(screen.queryByRole("button", { name: button("加载更多") })).toBeNull();
+    expect(screen.getByText("没有更多了")).toBeInTheDocument();
+  });
+
+  it("已错过记录补跑一次：成功后禁用，重复点击只创建一次", async () => {
     const { calls } = stubBridge({
       occurrences: [occurrence({
         id: "occ-missed", status: "missed", session_id: null,
         started_at: null, finished_at: null, report: null, missed_count: 3,
+        covered_from: "2026-12-28T04:30:00Z", covered_through: "2026-12-30T04:30:00Z",
       })],
     });
-    renderPages();
-    await userEvent.click(await screen.findByLabelText("更多操作 每日公文摘要"));
-    await userEvent.click(await screen.findByRole("menuitem", { name: "执行记录" }));
-    const row = await screen.findByTestId("automation-occurrence");
+    renderPages("/automations/runs");
+    const row = await screen.findByTestId("automation-run");
     expect(within(row).getByText("已错过")).toBeInTheDocument();
-    expect(within(row).getByText("合并了 3 次错过")).toBeInTheDocument();
+    expect(within(row).getByText(/合并了 3 次错过/)).toBeInTheDocument();
     await userEvent.click(within(row).getByRole("button", { name: "补跑一次" }));
     await waitFor(() => expect(calls.rerun).toHaveBeenCalledTimes(1));
     const payload = calls.rerun.mock.calls[0][0];
@@ -500,7 +557,7 @@ describe("执行记录抽屉（client-ui §128）", () => {
     expect(calls.rerun).toHaveBeenCalledTimes(1);
   });
 
-  it("补跑失败时给出可重试原因，按钮恢复可点", async () => {
+  it("补跑失败时按钮恢复可点", async () => {
     const { calls } = stubBridge({
       occurrences: [occurrence({
         id: "occ-missed", status: "missed", session_id: null,
@@ -511,29 +568,26 @@ describe("执行记录抽屉（client-ui §128）", () => {
       status: 409,
       body: { detail: { code: "AUTOMATION_RERUN_CONFLICT", message: "只有已错过的执行记录可以补跑" } },
     });
-    renderPages();
-    await userEvent.click(await screen.findByLabelText("更多操作 每日公文摘要"));
-    await userEvent.click(await screen.findByRole("menuitem", { name: "执行记录" }));
-    const row = await screen.findByTestId("automation-occurrence");
+    renderPages("/automations/runs");
+    const row = await screen.findByTestId("automation-run");
     await userEvent.click(within(row).getByRole("button", { name: "补跑一次" }));
     await waitFor(() => expect(calls.rerun).toHaveBeenCalledTimes(1));
     expect(await within(row).findByRole("button", { name: "补跑一次" })).toBeEnabled();
   });
 
-  it("已删除分区只读查看执行记录，不提供补跑", async () => {
+  it("已删除任务的执行记录保留只读，不提供补跑", async () => {
     stubBridge({
       tasks: [],
       deleted: [task({ id: "task-old", name: "已删除的周报" })],
       occurrences: [occurrence({
-        id: "occ-missed", status: "missed", session_id: null,
-        started_at: null, finished_at: null, report: null,
+        id: "occ-missed", task_id: "task-old", task_name: "已删除的周报", task_deleted: true,
+        status: "missed", session_id: null, started_at: null, finished_at: null, report: null,
       })],
     });
-    renderPages();
-    await userEvent.click(await screen.findByRole("button", { name: /已删除（1）/ }));
-    await userEvent.click(await screen.findByRole("button", { name: "执行记录" }));
-    const row = await screen.findByTestId("automation-occurrence");
+    renderPages("/automations/runs");
+    const row = await screen.findByTestId("automation-run");
     expect(within(row).getByText("已错过")).toBeInTheDocument();
+    expect(within(row).getByText("已删除任务")).toBeInTheDocument();
     expect(within(row).queryByRole("button", { name: "补跑一次" })).toBeNull();
   });
 });

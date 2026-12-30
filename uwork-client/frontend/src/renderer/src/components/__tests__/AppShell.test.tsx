@@ -559,22 +559,37 @@ describe("AppShell 侧栏首帧缓存（T13/C2）", () => {
   });
 });
 
-describe("定时任务入口（client-ui §2）", () => {
-  it.each(["/", "/chat", "/automations"])("%s 渲染定时任务行且无常驻选中态", async (route) => {
+describe("定时任务入口（client-ui §21）", () => {
+  it.each(["/", "/chat"])("%s 渲染定时任务路由入口且非当前路由无选中态", async (route) => {
     renderShell(route);
-    const entry = await screen.findByRole("button", { name: "定时任务" });
-    expect(entry).not.toHaveClass("uw-automations-current");
+    const entry = await screen.findByRole("link", { name: "定时任务" });
+    expect(entry).not.toHaveClass("uw-nav-item-active");
+  });
+
+  it.each(["/automations", "/automations/templates", "/automations/runs"])(
+    "%s 定时任务入口呈常驻选中态",
+    async (route) => {
+      renderShell(route);
+      const entry = await screen.findByRole("link", { name: "定时任务" });
+      expect(entry).toHaveClass("uw-nav-item-active");
+    },
+  );
+
+  it("新建任务保持动作钮，无常驻选中态", async () => {
+    renderShell("/automations");
+    const action = await screen.findByRole("button", { name: /新建任务/ });
+    expect(action).not.toHaveClass("uw-nav-item-active");
   });
 
   it("点击进入定时任务页", async () => {
     renderShell();
-    await userEvent.click(await screen.findByRole("button", { name: "定时任务" }));
+    await userEvent.click(await screen.findByRole("link", { name: "定时任务" }));
     await waitFor(() => expect(screen.getByTestId("location")).toHaveTextContent("/automations"));
   });
 
   it("设置页不渲染定时任务入口", async () => {
     renderShell("/settings/models");
     expect(await screen.findByRole("navigation", { name: "设置导航" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "定时任务" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "定时任务" })).toBeNull();
   });
 });

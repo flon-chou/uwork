@@ -1,10 +1,13 @@
 /**
  * 自动任务 IPC 面（内核 /v1/automation；票据通道，形制沿 kb.ts）。
- * 只转发任务定义、执行记录、补跑与内置模板四类请求；渲染层零 electron 导入（GUARDRAIL-14）。
+ * 只转发任务定义、全局执行记录、补跑与内置模板四类请求；渲染层零 electron 导入（GUARDRAIL-14）。
+ * 另承载定时任务页「保持本机唤醒」设备开关（§11.18.1）：主进程 powerSaveBlocker 唯一持有者。
  */
 
-import { ipcMain } from "electron";
+import { ipcMain, powerSaveBlocker } from "electron";
 import { activeAccountId, supervisor } from "./auth";
+import { dataRoot } from "./paths";
+import { loadDeviceSettings, saveDeviceSettings } from "./settings";
 
 interface IpcResult {
   status: number;
@@ -70,11 +73,55 @@ function pick(
   return body;
 }
 
-const CREATE_KEYS = ["name", "prompt", "schedule", "space_id", "enabled", "source"] as const;
-const UPDATE_KEYS = ["name", "prompt", "schedule", "space_id", "enabled"] as const;
+const CREATE_KEYS = [
+  "name",
+  "prompt",
+  "schedule",
+  "space_id",
+  "enabled",
+  "source",
+  "model_id",
+  "expires_at",
+  "output_mode",
+  "unattended",
+] as const;
+const UPDATE_KEYS = [
+  "name",
+  "prompt",
+  "schedule",
+  "space_id",
+  "enabled",
+  "model_id",
+  "expires_at",
+  "output_mode",
+  "unattended",
+] as const;
 const RERUN_KEYS = ["occurrence_id", "idempotency_id"] as const;
 
+let keepAwakeBlocker: number | null = null;
+
+/** 保持本机唤醒（设备设置，默认开）：开启时持 powerSaveBlocker 阻止自动休眠。 */
+function readKeepAwake(): boolean {
+  return loadDeviceSettings(dataRoot()).settings.automation?.keep_awake !== false;
+}
+
+function applyKeepAwake(enabled: boolean): void {
+  if (enabled) {
+    if (keepAwakeBlocker === null || !powerSaveBlocker.isStarted(keepAwakeBlocker)) {
+      keepAwakeBlocker = powerSaveBlocker.start("prevent-app-suspension");
+    }
+    return;
+  }
+  if (keepAwakeBlocker !== null) {
+    if (powerSaveBlocker.isStarted(keepAwakeBlocker)) powerSaveBlocker.stop(keepAwakeBlocker);
+    keepAwakeBlocker = null;
+  }
+}
+
 export function registerAutomationIpc(): void {
+  // 启动即按已保存的开关恢复唤醒阻塞（默认开）
+  applyKeepAwake(readKeepAwake());
+
   // 任务清单（GET /v1/automation/tasks；include_deleted=true 只返回已删除任务）
   ipcMain.handle("automation:list", (_e, includeDeleted: unknown) =>
     kernelAutomationJson(
@@ -113,16 +160,23 @@ export function registerAutomationIpc(): void {
     });
   });
 
-  // 执行历史（GET /v1/automation/tasks/{id}/occurrences；倒序分页）
+  // 执行记录（GET /v1/automation/occurrences；全局倒序，游标分页＋任务/状态筛选）
   ipcMain.handle("automation:occurrences", (_e, payload: unknown) => {
     const record = recordOf(payload);
-    const taskId = taskIdOf(record);
-    if (record === null || taskId === "") return Promise.resolve(INVALID);
+    if (record === null) return Promise.resolve(INVALID);
+    const params = new URLSearchParams();
     const limit = typeof record.limit === "number" ? Math.trunc(record.limit) : 50;
-    const offset = typeof record.offset === "number" ? Math.trunc(record.offset) : 0;
-    return kernelAutomationJson(
-      `/v1/automation/tasks/${encodeURIComponent(taskId)}/occurrences?limit=${limit}&offset=${offset}`,
-    );
+    params.set("limit", String(limit));
+    if (typeof record.before === "string" && record.before !== "") {
+      params.set("before", record.before);
+    }
+    if (typeof record.task_id === "string" && record.task_id.trim() !== "") {
+      params.set("task_id", record.task_id.trim());
+    }
+    if (typeof record.status === "string" && record.status.trim() !== "") {
+      params.set("status", record.status.trim());
+    }
+    return kernelAutomationJson(`/v1/automation/occurrences?${params.toString()}`);
   });
 
   // 手动补跑（POST /v1/automation/tasks/{id}/rerun；同一意图标识重复请求返回既有记录）
@@ -138,4 +192,16 @@ export function registerAutomationIpc(): void {
 
   // 内置模板目录（GET /v1/automation/templates；本机只读，不联网）
   ipcMain.handle("automation:templates", () => kernelAutomationJson("/v1/automation/templates"));
+
+  // 保持本机唤醒（设备设置；主进程 powerSaveBlocker 唯一持有者）
+  ipcMain.handle("automation:getKeepAwake", () => ({
+    status: 200,
+    body: { keep_awake: readKeepAwake() },
+  }));
+  ipcMain.handle("automation:setKeepAwake", (_e, enabled: unknown) => {
+    if (typeof enabled !== "boolean") return INVALID;
+    saveDeviceSettings(dataRoot(), { automation: { keep_awake: enabled } });
+    applyKeepAwake(enabled);
+    return { status: 200, body: { keep_awake: enabled } };
+  });
 }

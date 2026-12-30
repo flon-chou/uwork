@@ -203,9 +203,11 @@ const uworkStub: Window["uwork"] = {
     create: () => ok({}),
     update: () => ok({}),
     remove: () => ok({}),
-    occurrences: () => ok({ occurrences: [], total: 0 }),
+    occurrences: () => ok({ occurrences: [], total: 0, next_cursor: null }),
     rerun: () => ok({}),
     templates: () => ok({ templates: [] }),
+    getKeepAwake: () => ok({ keep_awake: true }),
+    setKeepAwake: () => ok({ keep_awake: true }),
   },
 };
 

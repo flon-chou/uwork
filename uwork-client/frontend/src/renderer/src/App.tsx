@@ -11,6 +11,7 @@ import { Settings } from "./pages/Settings";
 import ChatWorkspace from "./pages/chat/ChatWorkspace";
 import AutomationListPage from "./pages/automation/AutomationListPage";
 import AutomationTemplatePage from "./pages/automation/AutomationTemplatePage";
+import AutomationRunsPage from "./pages/automation/AutomationRunsPage";
 import KnowledgeListPage from "./pages/knowledge/KnowledgeListPage";
 import KnowledgeDetailPage from "./pages/knowledge/KnowledgeDetailPage";
 import Capabilities from "./pages/Capabilities";
@@ -166,6 +167,7 @@ export function App() {
       case "/chat/*": return guarded(<ChatWorkspace />);
       case "/automations": return guarded(<AutomationListPage />);
       case "/automations/templates": return guarded(<AutomationTemplatePage />);
+      case "/automations/runs": return guarded(<AutomationRunsPage />);
       case "/knowledge": return guarded(<KnowledgeListPage />);
       case "/knowledge/:kbId": return guarded(<KnowledgeDetailPage />);
       case "/capabilities": return guarded(<Capabilities />);

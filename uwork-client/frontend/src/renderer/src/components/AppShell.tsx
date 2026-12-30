@@ -258,12 +258,15 @@ export function AppShell({ children }: { children: ReactNode }) {
                 <span className="uw-newchat-key" aria-hidden="true">{taskNewHint}</span>
               )}
             </button>
-            {/* 定时任务入口：与「新建任务」同款动作行，无常驻选中态（client-ui §2） */}
-            <button type="button" className="uw-automations"
-              onClick={() => navigate("/automations")} title="定时任务">
+            {/* 定时任务＝路由入口（三页签共用），命中时呈常驻选中态；「新建任务」保持动作钮（client-ui §21） */}
+            <NavLink
+              to="/automations"
+              className={({ isActive }) => `uw-automations${isActive ? " uw-nav-item-active" : ""}`}
+              title="定时任务"
+            >
               <IconClock />
               {!collapsed && <span className="uw-automations-label">定时任务</span>}
-            </button>
+            </NavLink>
             <SessionTree collapsed={collapsed} />
             <nav className="uw-nav" aria-label="主导航">
               {BOTTOM_NAV_ITEMS.map(renderItem)}

@@ -608,6 +608,10 @@ const api = {
       space_id: string;
       enabled?: boolean;
       source?: string;
+      model_id?: string | null;
+      expires_at?: string | null;
+      output_mode?: string;
+      unattended?: boolean;
     }) => ipcRenderer.invoke("automation:create", payload),
     update: (payload: {
       task_id: string;
@@ -616,13 +620,19 @@ const api = {
       schedule?: unknown;
       space_id?: string;
       enabled?: boolean;
+      model_id?: string | null;
+      expires_at?: string | null;
+      output_mode?: string;
+      unattended?: boolean;
     }) => ipcRenderer.invoke("automation:update", payload),
     remove: (taskId: string) => ipcRenderer.invoke("automation:remove", taskId),
-    occurrences: (payload: { task_id: string; limit?: number; offset?: number }) =>
+    occurrences: (payload: { limit?: number; before?: string; task_id?: string; status?: string }) =>
       ipcRenderer.invoke("automation:occurrences", payload),
     rerun: (payload: { task_id: string; occurrence_id: string; idempotency_id: string }) =>
       ipcRenderer.invoke("automation:rerun", payload),
     templates: () => ipcRenderer.invoke("automation:templates"),
+    getKeepAwake: () => ipcRenderer.invoke("automation:getKeepAwake"),
+    setKeepAwake: (enabled: boolean) => ipcRenderer.invoke("automation:setKeepAwake", enabled),
   },
 };
 

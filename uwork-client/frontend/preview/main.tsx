@@ -1613,17 +1613,20 @@ const stub = {
           id: "task-deleted", name: "已删除的周报", prompt: "请整理本周完成事项与下周计划。",
           schedule: { type: "calendar", cron: "0 17 * * 5" }, schedule_text: "每周周五 17:00",
           space_id: "sp-normal-1", enabled: false, revision: 2, next_due_at: null,
+          model_id: null, expires_at: null, output_mode: "new_session", unattended: true,
           created_at: "2026-12-20T09:00:00Z", updated_at: "2026-12-28T09:00:00Z",
         }]
         : [{
           id: "task-news", name: "每日 AI 新闻推送", prompt: "请汇总过去 24 小时内人工智能行业的重要新闻，整理成 5 条要点。",
           schedule: { type: "calendar", cron: "0 9 * * *" }, schedule_text: "每天 09:00",
           space_id: "sp-normal-1", enabled: true, revision: 1, next_due_at: "2026-12-31T01:00:00Z",
+          model_id: null, expires_at: null, output_mode: "new_session", unattended: true,
           created_at: "2026-12-24T09:00:00Z", updated_at: "2026-12-24T09:00:00Z",
         }, {
           id: "task-report", name: "每周工作周报", prompt: "请根据我本周在工作空间里的文档和记录整理一份工作周报。",
           schedule: { type: "calendar", cron: "0 17 * * 5" }, schedule_text: "每周周五 17:00",
           space_id: "sp-normal-1", enabled: false, revision: 1, next_due_at: null,
+          model_id: null, expires_at: "2026-12-29T16:00:00Z", output_mode: "new_session", unattended: true,
           created_at: "2026-12-25T09:00:00Z", updated_at: "2026-12-25T09:00:00Z",
         }],
     }),
@@ -1633,22 +1636,27 @@ const stub = {
     occurrences: () => ok({
       occurrences: [
         {
-          id: "occ-1", trigger_type: "scheduled", planned_at: "2026-12-30T01:00:00Z",
+          id: "occ-1", task_id: "task-news", task_name: "每日 AI 新闻推送", task_deleted: false,
+          trigger_type: "scheduled", planned_at: "2026-12-30T01:00:00Z",
           started_at: "2026-12-30T01:00:05Z", finished_at: "2026-12-30T01:01:25Z",
           status: "done", session_id: "sess-preview", rerun_of: null, missed_count: 0,
           covered_from: null, covered_through: null,
           report: { status: "done", queued_ms: 5000, credits_consumed: 12, summary: "已汇总 5 条要点" },
         },
         {
-          id: "occ-2", trigger_type: "reconciliation", planned_at: "2026-12-29T01:00:00Z",
+          id: "occ-2", task_id: "task-news", task_name: "每日 AI 新闻推送", task_deleted: false,
+          trigger_type: "reconciliation", planned_at: "2026-12-29T01:00:00Z",
           started_at: null, finished_at: null, status: "missed", session_id: null,
           rerun_of: null, missed_count: 2, covered_from: "2026-12-28T01:00:00Z",
           covered_through: "2026-12-29T01:00:00Z", report: null,
         },
       ],
       total: 2,
+      next_cursor: null,
     }),
     rerun: () => ok({}),
+    getKeepAwake: () => ok({ keep_awake: true }),
+    setKeepAwake: (enabled: boolean) => ok({ keep_awake: enabled }),
     templates: () => ok({
       templates: [
         { id: "daily-ai-news", title: "每日 AI 新闻推送", description: "每天早上汇总人工智能行业要闻", icon: "news", default_schedule: { type: "calendar", cron: "0 9 * * *" }, default_schedule_text: "每天 09:00", default_prompt: "请汇总过去 24 小时内人工智能行业的重要新闻。" },

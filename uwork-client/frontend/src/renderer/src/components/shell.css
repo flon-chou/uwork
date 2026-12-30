@@ -51,8 +51,8 @@
   color: var(--uw-text-primary);
   line-height: 1.2;
 }
-/* 侧栏动作行（新建任务、定时任务）＝普通导航行＋线性图标（client-ui §2；去实底大按钮）；
-   高亮随侧栏统一内缩；两行均为动作钮，无常驻选中态（2026-11-30 裁定） */
+/* 侧栏导航行（新建任务、定时任务）＝普通导航行＋线性图标（client-ui §21；去实底大按钮）；
+   高亮随侧栏统一内缩；新建任务为动作钮无选中态，定时任务为路由入口复用 .uw-nav-item-active 选中态 */
 .uw-newchat,
 .uw-automations {
   height: 32px;
@@ -68,6 +68,7 @@
   font-size: var(--uw-text-base);
   font-family: inherit;
   text-align: left;
+  text-decoration: none;
   cursor: pointer;
   transition: background var(--uw-t-fast) var(--uw-ease), color var(--uw-t-fast) var(--uw-ease);
 }

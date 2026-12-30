@@ -765,9 +765,11 @@ interface UworkBridge {
     create: (payload: AutomationCreateInput) => Promise<AuthCallResult>;
     update: (payload: AutomationUpdateInput) => Promise<AuthCallResult>;
     remove: (taskId: string) => Promise<AuthCallResult>;
-    occurrences: (payload: { task_id: string; limit?: number; offset?: number }) => Promise<AuthCallResult>;
+    occurrences: (payload: { limit?: number; before?: string; task_id?: string; status?: string }) => Promise<AuthCallResult>;
     rerun: (payload: { task_id: string; occurrence_id: string; idempotency_id: string }) => Promise<AuthCallResult>;
     templates: () => Promise<AuthCallResult>;
+    getKeepAwake: () => Promise<AuthCallResult>;
+    setKeepAwake: (enabled: boolean) => Promise<AuthCallResult>;
   };
 }
 
@@ -782,6 +784,8 @@ export type AutomationSchedule =
   | { type: "interval"; every_seconds: number }
   | { type: "calendar"; cron: string; timezone?: string };
 
+export type AutomationOutputMode = "new_session" | "merged";
+
 /** 任务定义视图（§10.10；已删除任务同形，由墓碑分区只读展示）。 */
 export interface AutomationTaskView {
   id: string;
@@ -793,6 +797,10 @@ export interface AutomationTaskView {
   enabled: boolean;
   revision: number;
   next_due_at: string | null;
+  model_id: string | null;
+  expires_at: string | null;
+  output_mode: AutomationOutputMode;
+  unattended: boolean;
   created_at: string;
   updated_at: string;
 }
@@ -804,6 +812,10 @@ export interface AutomationCreateInput {
   space_id: string;
   enabled?: boolean;
   source?: "blank" | "template" | "conversation";
+  model_id?: string | null;
+  expires_at?: string | null;
+  output_mode?: AutomationOutputMode;
+  unattended?: boolean;
 }
 
 export interface AutomationUpdateInput {
@@ -813,6 +825,10 @@ export interface AutomationUpdateInput {
   schedule?: AutomationSchedule;
   space_id?: string;
   enabled?: boolean;
+  model_id?: string | null;
+  expires_at?: string | null;
+  output_mode?: AutomationOutputMode;
+  unattended?: boolean;
 }
 
 export type AutomationOccurrenceStatus = "pending" | "running" | "done" | "failed" | "missed";
@@ -834,6 +850,9 @@ export interface AutomationReportView {
 /** 执行记录视图（§10.10；不含触发键与指令快照）。 */
 export interface AutomationOccurrenceView {
   id: string;
+  task_id: string;
+  task_name: string;
+  task_deleted: boolean;
   trigger_type: string;
   planned_at: string;
   started_at: string | null;

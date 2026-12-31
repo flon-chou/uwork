@@ -251,6 +251,19 @@ def test_rerun_endpoint_is_idempotent_and_guards_conflicts(
     assert first.json()["trigger_type"] == "manual"
     assert first.json()["rerun_of"] == missed["id"]
 
+    listed = _request(
+        service, "GET", "/v1/automation/occurrences", params={"task_id": view["id"]}
+    ).json()
+    assert listed["total"] == 1
+    assert [item["id"] for item in listed["occurrences"]] == [first.json()["id"]]
+    rerun_missed = _request(
+        service,
+        "GET",
+        "/v1/automation/occurrences",
+        params={"task_id": view["id"], "status": "missed"},
+    ).json()
+    assert rerun_missed["total"] == 0
+
     conflict = _request(
         service,
         "POST",

@@ -54,7 +54,7 @@ async def test_recover_one_executor_sees_contextvars(
         batch_state=BatchState.NO,
         admission_status="accepted",
     )
-    monkeypatch.setattr(recovery, "_foreign_live_owner", _capture_foreign_owner)
+    monkeypatch.setattr(recovery, "foreign_live_owner", _capture_foreign_owner)
     _OBSERVED.clear()
     service = RoundRecoveryService(
         store=store,

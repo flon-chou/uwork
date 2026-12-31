@@ -107,12 +107,27 @@ class AutomationService:
         account_dir: Path,
         space_owner: SpaceOwner,
         model_checker: ModelChecker | None = None,
+        *,
+        on_changed: Callable[[], None] | None = None,
     ) -> None:
         self._db_path = account_dir / "platform.db"
         self._space_owner = space_owner
         # 返回 None 表示目录快照尚未加载（不判），False 表示明确不存在/不可用
         self._model_checker = model_checker
         self._audit = AuditWriter()
+        self._on_changed = on_changed
+
+    def set_on_changed(self, callback: Callable[[], None] | None) -> None:
+        """调度器就绪后注入变更唤醒（创建/编辑/删除/补跑后立即重算计时与队列）。"""
+        self._on_changed = callback
+
+    def _notify_changed(self) -> None:
+        if self._on_changed is None:
+            return
+        try:
+            self._on_changed()
+        except Exception:
+            return  # 唤醒失败由调度周期兜底，不影响定义写入结果
 
     def _require_model(self, model_id: str | None) -> None:
         if model_id is None or self._model_checker is None:
@@ -196,6 +211,7 @@ class AutomationService:
                     "revision": row.revision,
                 },
             )
+        self._notify_changed()
         return row
 
     def update_task(
@@ -261,7 +277,7 @@ class AutomationService:
             merged_session_id = current.merged_session_id
             if target_mode != "merged" or space_changed:
                 merged_session_id = None
-            return store.update_definition(
+            updated = store.update_definition(
                 conn,
                 task_id,
                 name=current.name if clean_name is None else clean_name,
@@ -288,6 +304,8 @@ class AutomationService:
                 merged_session_id=merged_session_id,
                 unattended=target_unattended,
             )
+        self._notify_changed()
+        return updated
 
     def delete_task(self, task_id: str, *, confirm: object) -> None:
         if confirm is not True:
@@ -307,6 +325,7 @@ class AutomationService:
                     "space_id": current.space_id,
                 },
             )
+        self._notify_changed()
 
     def list_tasks(self, *, include_deleted: bool = False) -> list[DefinitionRow]:
         with connect_db(self._db_path) as conn:
@@ -361,4 +380,6 @@ class AutomationService:
                 created_at=moment,
                 rerun_of=target_id,
             )
-            return replace(created, task_name=current.name, task_deleted=False)
+            view = replace(created, task_name=current.name, task_deleted=False)
+        self._notify_changed()
+        return view

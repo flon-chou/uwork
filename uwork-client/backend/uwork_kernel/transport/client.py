@@ -197,6 +197,8 @@ class OfficialClient:
         agent_id: str,
         config: dict[str, Any],
         workspace_id: str | None = None,
+        *,
+        name: str | None = None,
     ) -> str:
         payload: dict[str, Any] = {
             "agent_id": agent_id,
@@ -204,6 +206,8 @@ class OfficialClient:
         }
         if workspace_id is not None:
             payload["workspace_id"] = workspace_id
+        if name is not None:
+            payload["name"] = name
         # 不传 name：保留官方自动命名（§8.17.5 裁定 13）；内核只做显示投影。
         body = await self._request("POST", "/sessions/", json=payload, expected=(201,))
         return str(body.get("session_id", ""))

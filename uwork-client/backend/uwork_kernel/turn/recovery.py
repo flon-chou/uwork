@@ -4,12 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import contextvars
-import os
 from contextlib import asynccontextmanager
 from typing import Any, Final
 
 from uwork_kernel.hitl.rules import _reply_parked_status
-from uwork_kernel.platform import lifecycle
 from uwork_kernel.turn.auxiliary import (
     auxiliary_mode_of,
     precheck_round,
@@ -26,6 +24,7 @@ from uwork_kernel.turn.contract import (
 )
 from uwork_kernel.turn.inflight import (
     blocks_recovery,
+    foreign_live_owner,
     fresh_owned_record,
     has_pending_handoff,
     is_inflight,
@@ -141,7 +140,7 @@ class RoundRecoveryService:
             return
         # 跨进程防护（§11.8）：归属进程存活时不碰；重启/死亡才接管，崩溃恢复不变。
         if await asyncio.get_running_loop().run_in_executor(
-            None, contextvars.copy_context().run, _foreign_live_owner, record
+            None, contextvars.copy_context().run, foreign_live_owner, record
         ):
             return
         mode = auxiliary_mode_of(record)
@@ -322,16 +321,6 @@ class RoundRecoveryService:
             )
             return self._store.get(record.reply_id) or latest
         return latest
-
-
-def _foreign_live_owner(record: PendingReplyRecord) -> bool:
-    """轮次是否归属另一存活内核进程（pid＋启动墙钟双要素）。"""
-    pid, epoch = record.owner_pid, record.owner_epoch
-    if pid is None:
-        return False  # 历史未登记：按可接管处理
-    if pid == os.getpid() and (epoch is None or epoch == lifecycle.owner_epoch()):
-        return False
-    return lifecycle.process_running(pid, epoch)
 
 
 def _handoff_reclaimable(

@@ -14,6 +14,7 @@ from fastapi import FastAPI, Request, Response
 from pydantic import ValidationError
 
 from uwork_kernel.attachment.store import AttachmentStore
+from uwork_kernel.dispatch import send_support
 from uwork_kernel.dispatch.send import (
     ChatSendService,
     SendCommand,
@@ -79,17 +80,23 @@ class RecordingOfficialClient:
         return str(config["credential_id"])
 
     async def ensure_session(
-        self, agent_id: str, config: dict[str, Any], workspace_id: str | None = None
+        self,
+        agent_id: str,
+        config: dict[str, Any],
+        workspace_id: str | None = None,
+        *,
+        name: str | None = None,
     ) -> str:
-        self.requests.append(
-            {
-                "path": "/sessions/",
-                "method": "POST",
-                "agent_id": agent_id,
-                "workspace_id": workspace_id,
-                "config": config,
-            }
-        )
+        request = {
+            "path": "/sessions/",
+            "method": "POST",
+            "agent_id": agent_id,
+            "workspace_id": workspace_id,
+            "config": config,
+        }
+        if name is not None:
+            request["name"] = name
+        self.requests.append(request)
         self.sessions = [
             {"id": "session-1", "agent_id": agent_id,
              "config": {"workspace_id": workspace_id}}
@@ -417,6 +424,67 @@ async def test_fresh_session_applies_default_permission_mode(tmp_path: Path) -> 
     service = _service(tmp_path, official, RecordingSpaces([200]))
     await service.send(_command(owner_type="draft", owner_id="draft-1"))
     assert official.permission_patches == [("agent-1", "session-1", "accept_edits")]
+
+
+async def test_automation_send_passes_session_name_and_internal_mode(
+    tmp_path: Path,
+) -> None:
+    official = RecordingOfficialClient()
+    service = _service(tmp_path, official, RecordingSpaces([200]))
+    record = await service.send(
+        _command(owner_type="draft", owner_id="draft-auto"),
+        session_name="每日天气与出行提醒",
+        session_mode="dont_ask",
+    )
+    assert record.status == "accepted"
+    created = next(
+        r for r in official.requests if r["path"] == "/sessions/" and r["method"] == "POST"
+    )
+    assert created["name"] == "每日天气与出行提醒"
+    assert official.permission_patches == [("agent-1", "session-1", "dont_ask")]
+
+
+async def test_automation_existing_session_applies_internal_mode(tmp_path: Path) -> None:
+    official = RecordingOfficialClient()
+    service = _service(tmp_path, official, RecordingSpaces([]))
+    record = await service.send(
+        _command(owner_type="session", owner_id="session-1"),
+        session_mode="dont_ask",
+    )
+    assert record.status == "accepted"
+    assert official.permission_patches == [("agent-1", "session-1", "dont_ask")]
+    assert not [
+        r for r in official.requests if r["path"] == "/sessions/" and r["method"] == "POST"
+    ]
+
+
+async def test_automation_internal_mode_rejects_unknown_mode(tmp_path: Path) -> None:
+    official = RecordingOfficialClient()
+    service = _service(tmp_path, official, RecordingSpaces([200]))
+    with pytest.raises(PermissionModeApplyError) as excinfo:
+        await service.send(
+            _command(owner_type="draft", owner_id="draft-mode"),
+            session_mode="explore",
+        )
+    assert excinfo.value.code == "CHAT_PERMISSION_MODE_INVALID"
+    assert official.chat_count == 0
+
+
+async def test_automation_internal_mode_accepts_ui_default_mode(tmp_path: Path) -> None:
+    official = RecordingOfficialClient()
+    service = _service(tmp_path, official, RecordingSpaces([200]))
+    record = await service.send(
+        _command(owner_type="draft", owner_id="draft-mode-default"),
+        session_mode="default",
+    )
+    assert record.status == "accepted"
+    assert official.permission_patches == [("agent-1", "session-1", "default")]
+
+
+def test_send_support_validate_attachments_empty_list(tmp_path: Path) -> None:
+    init_databases(tmp_path)
+    attachments = AttachmentStore(tmp_path / "platform.db")
+    assert send_support.validate_attachments(attachments, ACCOUNT, "draft-1", []) == []
 
 
 async def test_fresh_session_applies_payload_permission_mode(

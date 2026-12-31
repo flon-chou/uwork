@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
@@ -41,6 +42,13 @@ from uwork_kernel.assembly.workspace_instance import (
 )
 from uwork_kernel.attachment.policy import build_attachment_assembly
 from uwork_kernel.automation.api import build_automation_router
+from uwork_kernel.automation.executor import OccurrenceExecutor
+from uwork_kernel.automation.model_choice import (
+    AutomationModelResolver,
+    build_org_policy_reader,
+)
+from uwork_kernel.automation.runner import OccurrenceRunner
+from uwork_kernel.automation.scheduler import AutomationScheduler
 from uwork_kernel.automation.service import AutomationService
 from uwork_kernel.automation.surface import ScheduleSurfaceBlocker
 from uwork_kernel.automation.tool import session_tool_factory
@@ -55,6 +63,7 @@ from uwork_kernel.capability.skill_store import SkillStore
 from uwork_kernel.connector.launcher import build_indirection
 from uwork_kernel.connector.runtime import ConnectorRuntime, LiveSeedList
 from uwork_kernel.connector.secrets import ConnectorSecretStore
+from uwork_kernel.dispatch.send import ChatSendService
 from uwork_kernel.expert.sub_agent_templates import sub_agent_templates
 from uwork_kernel.installer.recover import reconcile
 from uwork_kernel.knowledge.base import KbRuntime, build_kb_runtime
@@ -85,11 +94,16 @@ from uwork_kernel.model.preference import (
     PreferenceStore,
     build_preference_middleware_factory,
 )
+from uwork_kernel.model.resolver import ModelConfigResolver
 from uwork_kernel.platform import observability, runtime_paths
 from uwork_kernel.platform.account_bootstrap import account_ready_hook
 from uwork_kernel.platform.assembly_timing import TracedAgent
 from uwork_kernel.platform.db import enable_engine_wal, init_databases
 from uwork_kernel.platform.device import read_device_record
+from uwork_kernel.platform.device_settings import (
+    ComposerPreferences,
+    read_composer_preferences,
+)
 from uwork_kernel.platform.environment import configure_environment
 from uwork_kernel.platform.identity import ticket_middleware_entry
 from uwork_kernel.platform.personal_preference import PersonalPreferenceStore
@@ -464,11 +478,12 @@ def build_app(
         app.include_router(build_personal_preference_router(personal_preference_store))
         assert pending_store is not None and coordinator is not None
         app.include_router(build_interrupt_router(pending_store, coordinator))
+        official_client = OfficialClient(app, account_id, secret=secret)
         hub = register_account_chat_routes(
             app,
             account_id=account_id,
             account_dir=account_dir,
-            official=OfficialClient(app, account_id, secret=secret),
+            official=official_client,
             spaces=spaces_manager,
             custom_store=custom_store,
             custom_secrets=app_state_extras["custom_model_secrets"],
@@ -489,6 +504,61 @@ def build_app(
                 spaces=spaces_manager, official=OfficialClient(app, account_id, secret=secret),
             )
         )
+        assert automation_service is not None
+        model_resolver = ModelConfigResolver(
+            custom_store,
+            app_state_extras["custom_model_secrets"],
+            server_url=server_url,
+        )
+        automation_send = ChatSendService(
+            account_id=account_id,
+            db_path=account_dir / "platform.db",
+            official=official_client,
+            spaces=spaces_manager,
+            model_config=model_resolver,
+            references=references,
+            preheat=(
+                connector_preheat.schedule if connector_preheat is not None else None
+            ),
+            hooks=product_hooks,
+        )
+        account_key = str(account_id)
+
+        def _composer_prefs() -> ComposerPreferences:
+            return read_composer_preferences(data_root, account_key)
+
+        model_choice = AutomationModelResolver(
+            AccountMemoryModels(server_url, auth_state=auth_state),
+            space_owner=spaces_manager.space_owner,
+            org_policy=build_org_policy_reader(server_url, auth_state.authorization),
+            last_model=lambda: _composer_prefs().last_model_id,
+        )
+        runner = OccurrenceRunner(
+            official=official_client,
+            send=automation_send,
+            pending=pending_store,
+            billing=billing,
+            model_choice=model_choice,
+            models=model_resolver,
+            default_permission=lambda: _composer_prefs().last_permission_mode,
+        )
+        scheduler = AutomationScheduler(
+            account_dir, OccurrenceExecutor(account_dir, runner)
+        )
+        automation_service.set_on_changed(scheduler.kick)
+        app.state.automation_scheduler = scheduler
+        previous_lifespan = app.router.lifespan_context
+
+        @asynccontextmanager
+        async def _automation_lifespan(fa_app: Any) -> Any:
+            async with previous_lifespan(fa_app):
+                await scheduler.start()
+                try:
+                    yield
+                finally:
+                    await scheduler.stop()
+
+        app.router.lifespan_context = _automation_lifespan
     on_ready = account_ready_hook(runtime_paths.account_dir, init_databases)
     app.include_router(
         build_proxy_router(server_url, transport=proxy_transport, on_account_ready=on_ready)

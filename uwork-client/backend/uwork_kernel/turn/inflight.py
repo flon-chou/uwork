@@ -13,10 +13,13 @@
 
 from __future__ import annotations
 
+import os
 import threading
 import time
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final, Literal
+
+from uwork_kernel.platform import lifecycle
 
 if TYPE_CHECKING:
     from uwork_kernel.turn.store import PendingReplyRecord, PendingReplyStore
@@ -156,3 +159,13 @@ def fresh_owned_record(
     if latest.run_state in ("terminal", "admission_rejected"):
         return None
     return latest
+
+
+def foreign_live_owner(record: PendingReplyRecord) -> bool:
+    """轮次是否归属另一存活内核进程（pid＋启动墙钟双要素）。"""
+    pid, epoch = record.owner_pid, record.owner_epoch
+    if pid is None:
+        return False  # 历史未登记：按可接管处理
+    if pid == os.getpid() and (epoch is None or epoch == lifecycle.owner_epoch()):
+        return False
+    return lifecycle.process_running(pid, epoch)

@@ -1,7 +1,8 @@
 """执行记录查询与游标分页（§10.6／§10.10）。
 
 单任务与全局执行记录共用同一查询：task_id/status 可选过滤，before 为 planned_at/created_at/id
-复合游标；返回本页记录、命中总数与下一页游标（无更多为 None）。
+复合游标；返回本页记录、命中总数与下一页游标（无更多为 None）。已被补跑接替的错过记录
+不列进执行记录（补跑已产出新的执行记录，原错过只是未执行的缺口，原行仍留库可追溯）。
 """
 
 from __future__ import annotations
@@ -47,8 +48,16 @@ def decode_cursor(token: str) -> tuple[str, str, str]:
     return data[0], data[1], data[2]
 
 
+# 已被补跑接替的错过记录：§10.6 补跑新建 occurrence（不改原终态行），执行记录只看
+# 真正执行过的记录，未补跑的错过保留为待补跑入口。
+_NOT_RERUN_MISSED = (
+    "NOT (o.status='missed' AND EXISTS ("
+    "SELECT 1 FROM business_automation_task_occurrence r WHERE r.rerun_of = o.id))"
+)
+
+
 def _filters(task_id: str | None, status: str | None) -> tuple[str, list[Any]]:
-    clauses: list[str] = []
+    clauses: list[str] = [_NOT_RERUN_MISSED]
     params: list[Any] = []
     if task_id is not None:
         clauses.append("o.task_id=?")
@@ -56,8 +65,7 @@ def _filters(task_id: str | None, status: str | None) -> tuple[str, list[Any]]:
     if status is not None:
         clauses.append("o.status=?")
         params.append(status)
-    where = "" if not clauses else " WHERE " + " AND ".join(clauses)
-    return where, params
+    return " WHERE " + " AND ".join(clauses), params
 
 
 def _page(
@@ -75,7 +83,7 @@ def _page(
             "(o.planned_at < ? OR (o.planned_at = ? AND"
             " (o.created_at < ? OR (o.created_at = ? AND o.id < ?))))"
         )
-        where = f"{where} AND {cursor}" if where else f" WHERE {cursor}"
+        where = f"{where} AND {cursor}"
         params += [planned_at, planned_at, created_at, created_at, occurrence_id]
     rows = conn.execute(
         f"SELECT {_ALIASED}, d.name, d.deleted_at" + _FROM

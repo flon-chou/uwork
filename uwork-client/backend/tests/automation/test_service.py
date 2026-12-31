@@ -408,11 +408,12 @@ def test_rerun_creates_one_pending_per_intent(
     assert first.trigger_type == "manual"
     assert first.rerun_of == missed_id
     assert first.definition_snapshot["prompt"] == PROMPT
-    assert service.list_occurrences(task_id=task_id)[1] == 2
-    assert [item.status for item in _occurrences(account_dir, task_id)] == [
-        "pending",
-        "missed",
-    ]
+    # 补跑已产出执行记录：被接替的错过不再列进执行记录，原错过行仍在库内可追溯
+    assert service.list_occurrences(task_id=task_id)[1] == 1
+    assert [item.status for item in _occurrences(account_dir, task_id)] == ["pending"]
+    with connect_db(account_dir / "platform.db") as conn:
+        original = store.load_occurrence(conn, missed_id)
+    assert original is not None and original.status == "missed"
 
 
 def test_rerun_requires_missed_target(

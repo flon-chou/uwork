@@ -83,6 +83,49 @@ async def apply_new_session_mode(
         ) from exc
 
 
+UNATTENDED_PERMISSION_MODE = "dont_ask"
+# 内部档＝无人值守固定档＋界面三档（unattended=0 沿用账号当前默认权限档，§10.4）
+_INTERNAL_SESSION_MODES = (UNATTENDED_PERMISSION_MODE, *UI_PERMISSION_MODES)
+
+
+async def apply_internal_session_mode(
+    official: Any, agent_id: str, session_id: str, mode: str
+) -> None:
+    """内核内部会话落档（含无人值守 dont_ask）：不经界面三档白名单与发送载荷。"""
+    if mode not in _INTERNAL_SESSION_MODES:
+        raise PermissionModeApplyError(
+            PERMISSION_MODE_INVALID, 422,
+            f"权限档无效：{mode}（值域 {'/'.join(_INTERNAL_SESSION_MODES)}）",
+        )
+    try:
+        await official.update_session_permission(agent_id, session_id, mode)
+    except OfficialClientError as exc:
+        code = PERMISSION_MODE_CONFLICT if exc.status_code == 409 else PERMISSION_MODE_FAILED
+        raise PermissionModeApplyError(
+            code, 409 if exc.status_code == 409 else 502,
+            CONFLICT_MESSAGE if exc.status_code == 409 else f"权限档落档失败：{exc}",
+        ) from exc
+    except Exception as exc:
+        raise PermissionModeApplyError(
+            PERMISSION_MODE_FAILED, 502, f"权限档落档失败：{exc}"
+        ) from exc
+
+
+async def apply_session_mode(
+    official: Any,
+    agent_id: str,
+    session_id: str,
+    mode: str | None,
+    *,
+    internal: str | None = None,
+) -> None:
+    """界面新会话走白名单落档；自动化等内部调用可显式指定内部档（含 dont_ask）。"""
+    if internal is not None:
+        await apply_internal_session_mode(official, agent_id, session_id, internal)
+        return
+    await apply_new_session_mode(official, agent_id, session_id, mode)
+
+
 class PermissionModeService:
     """会话归属解析 → owner 绑定校验 → 官方 PATCH（密钥头）的薄编排。"""
 

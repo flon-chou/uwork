@@ -12,12 +12,7 @@ from typing import Any, Literal
 import httpx
 from pydantic import BaseModel, ConfigDict, Field
 
-from uwork_kernel.attachment.send import usable_attachment_ids
-from uwork_kernel.attachment.store import (
-    AttachmentStore,
-    attachment_meta_of,
-    fill_refs_by_block_ids,
-)
+from uwork_kernel.attachment.store import AttachmentStore, attachment_meta_of
 from uwork_kernel.capability.commands import prepare_user_message
 from uwork_kernel.capability.hooks_product import apply_send_hooks
 from uwork_kernel.capability.references import ReferenceDirectory, plugin_gate
@@ -29,7 +24,8 @@ from uwork_kernel.dispatch.binding import (
 )
 from uwork_kernel.dispatch.history import read_history
 from uwork_kernel.dispatch.reconcile import DispatchReconciler
-from uwork_kernel.hitl.mode import apply_new_session_mode
+from uwork_kernel.dispatch.send_support import fill_refs, restore_prepared, validate_attachments
+from uwork_kernel.hitl.mode import apply_session_mode
 from uwork_kernel.platform.assembly_timing import mark_assembly
 from uwork_kernel.platform.db import tx_db
 from uwork_kernel.session.contract import ChatSendPayload
@@ -95,7 +91,13 @@ class ChatSendService:
             account_id=account_id, db_path=self._db_path, official=official)
         self._locks: dict[str, asyncio.Lock] = {}
 
-    async def send(self, command: SendCommand) -> DispatchRecord:
+    async def send(
+        self,
+        command: SendCommand,
+        *,
+        session_name: str | None = None,
+        session_mode: str | None = None,
+    ) -> DispatchRecord:
         self._validate(command)
         payload_json = canonical_payload_json(command.payload.model_dump_json(exclude_none=True))
         existing = self._store.get(command.client_message_id)
@@ -127,10 +129,13 @@ class ChatSendService:
                 self._references, command.payload,
                 space_id=space_context(self._db_path, record, command.payload))
             if record.owner_type == "draft":
-                self._validate_attachments(record.owner_id, command.payload.attachment_ids)
+                validate_attachments(
+                    self._attachments, self._account_id,
+                    record.owner_id, command.payload.attachment_ids,
+                )
             elif record.session_id is not None and record.agent_id is not None:
                 self._schedule_preheat(record.session_id, record.agent_id)
-            return await self._dispatch(record, command.payload)
+            return await self._dispatch(record, command.payload, session_name, session_mode)
 
     def get(self, client_message_id: str) -> DispatchRecord:
         record = self._store.get(client_message_id)
@@ -201,7 +206,8 @@ class ChatSendService:
                     self._official, self._pending, self._store, self._account_id,
                     record.agent_id, session_id, client_message_id)
                 if status == "idle" and history.get("complete"):
-                    return self._restore_prepared(client_message_id)
+                    restore_prepared(self._db_path, client_message_id)
+                    return self.get(client_message_id)
                 return self._unknown(record)
             queue_id = evidence or record.queue_item_id
             if evidence is not None:
@@ -214,10 +220,16 @@ class ChatSendService:
             )
             accepted_payload = ChatSendPayload.model_validate_json(accepted.payload_json)
             self._attachments.mark_attached(self._account_id, accepted_payload.attachment_ids)
-            self._fill_refs(accepted, history)
+            fill_refs(self._attachments, accepted, history)
             return self._error(accepted, None)
 
-    async def _dispatch(self, record: DispatchRecord, payload: ChatSendPayload) -> DispatchRecord:
+    async def _dispatch(
+        self,
+        record: DispatchRecord,
+        payload: ChatSendPayload,
+        session_name: str | None = None,
+        session_mode: str | None = None,
+    ) -> DispatchRecord:
         new_session = record.session_id is None
         workspace_id = None
         if record.owner_type == "draft":
@@ -237,7 +249,14 @@ class ChatSendService:
                 workspace_id=workspace_id or record.owner_id,
             )
             try:
-                session_id = await self._official.ensure_session(agent_id, config, workspace_id)
+                if session_name is None:
+                    session_id = await self._official.ensure_session(
+                        agent_id, config, workspace_id
+                    )
+                else:
+                    session_id = await self._official.ensure_session(
+                        agent_id, config, workspace_id, name=session_name
+                    )
                 reason = await instance_mismatch(self._official, agent_id, session_id, workspace_id)
                 if reason is not None:
                     raise SendPayloadInvalid(reason)
@@ -253,11 +272,17 @@ class ChatSendService:
             ):
                 return self._error(record, "CHAT_RESULT_UNKNOWN")
             record = self.get(record.client_message_id)
-            await apply_new_session_mode(
-                self._official, agent_id, session_id, payload.permission_mode
+            await apply_session_mode(
+                self._official, agent_id, session_id, payload.permission_mode,
+                internal=session_mode,
             )
         else:
             prepared = None
+            if session_mode is not None:
+                await apply_session_mode(
+                    self._official, record.agent_id or "", record.session_id or "", None,
+                    internal=session_mode,
+                )
         if record.owner_type == "draft":
             if not complete_binding(
                 self._store, self._spaces, record, prepared,
@@ -265,12 +290,13 @@ class ChatSendService:
             ):
                 return self._error(record, "CHAT_RESULT_UNKNOWN")
             record = self.get(record.client_message_id)
-            await apply_new_session_mode(
+            await apply_session_mode(
                 self._official, record.agent_id or "", record.session_id or "",
-                payload.permission_mode)
+                payload.permission_mode, internal=session_mode)
             self._schedule_preheat(record.session_id or "", record.agent_id or "")
-        attached_ids = self._validate_attachments(
-            record.owner_id, payload.attachment_ids, owner_type=record.owner_type
+        attached_ids = validate_attachments(
+            self._attachments, self._account_id,
+            record.owner_id, payload.attachment_ids, owner_type=record.owner_type,
         )
         metas = [
             attachment_meta_of(self._attachments, self._account_id, attachment_id)
@@ -323,7 +349,7 @@ class ChatSendService:
             )
         except Exception:
             return record
-        self._fill_refs(record, history)
+        fill_refs(self._attachments, record, history)
         return self._error(record, None)
 
     def _schedule_preheat(self, session_id: str, agent_id: str) -> None:
@@ -352,44 +378,12 @@ class ChatSendService:
         if record.account_id != self._account_id:
             raise LookupError(record.client_message_id)
 
-    def _validate_attachments(
-        self, owner_id: str, attachment_ids: list[str], *, owner_type: str = "draft"
-    ) -> list[str]:
-        """校验附件并返回可注入模型的附件 ID 列表（发送期附件门，见 attachment_send）。"""
-        return usable_attachment_ids(
-            self._attachments, self._account_id, (owner_type, owner_id), attachment_ids
-        )
-
-    def _fill_refs(self, record: DispatchRecord, history: dict[str, Any]) -> None:
-        message = history_message(history, record.client_message_id)
-        if message is None:
-            return
-        blocks = {
-            str(block.get("id")): str(block.get("id"))
-            for block in message.get("content", [])
-        }
-        payload = ChatSendPayload.model_validate_json(record.payload_json)
-        fill_refs_by_block_ids(
-            self._attachments, payload.attachment_ids, blocks, str(message["id"])
-        )
-
     def _unknown(self, record: DispatchRecord) -> DispatchRecord:
         if record.status == "accepted":
             return record
         return self._error(
             self._store.mark_unknown(record.client_message_id), "CHAT_RESULT_UNKNOWN"
         )
-
-    def _restore_prepared(self, client_message_id: str) -> DispatchRecord:
-        with tx_db(self._db_path) as conn:
-            conn.execute(
-                "UPDATE business_chat_dispatch SET status='prepared', error_code=NULL,"
-                " updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')"
-                " WHERE client_message_id=? AND status IN"
-                " ('dispatching','unknown')",
-                (client_message_id,),
-            )
-        return self.get(client_message_id)
 
     def _error(self, record: DispatchRecord, code: str | None) -> DispatchRecord:
         with tx_db(self._db_path) as conn:

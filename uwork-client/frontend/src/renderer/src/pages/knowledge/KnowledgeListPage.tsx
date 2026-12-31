@@ -5,6 +5,8 @@ import { useNavigate } from "react-router";
 import type { KbCard } from "../../api";
 import { QueryState } from "../../components/QueryState";
 import { CardGrid } from "../../components/ui/CardGrid";
+import { EmptyState } from "../../components/ui/EmptyState";
+import { EmptyStateArt } from "../../components/ui/EmptyStateArt";
 import {
   KB_COPY,
   kbErrorMessage,
@@ -134,7 +136,7 @@ export default function KnowledgeListPage() {
   };
 
   return (
-    <div className="uw-page">
+    <div className="uw-page uw-page-fill">
       <div className="uw-page-inner">
         <div className="uw-page-head">
           <div>
@@ -151,7 +153,7 @@ export default function KnowledgeListPage() {
         </div>
         <QueryState query={list}>
           {() => (
-            <>
+            <div className="uw-page-content">
               {cards.length >= 2 && (
                 <div className="uw-kb-toolbar">
                   <Input
@@ -164,23 +166,13 @@ export default function KnowledgeListPage() {
                 </div>
               )}
               {cards.length === 0 ? (
-                <div className="uw-kb-empty">
-                  <Typography.Text type="secondary">
-                    {KB_COPY.emptyKb}
-                  </Typography.Text>
-                  <Button
-                    type="primary"
-                    onClick={() => setDialog({ mode: "create" })}
-                  >
-                    {KB_COPY.newKb}
-                  </Button>
-                </div>
+                <EmptyState
+                  icon={<EmptyStateArt />}
+                  title={KB_COPY.emptyKb}
+                  description={KB_COPY.emptyKbHint}
+                />
               ) : visible.length === 0 ? (
-                <div className="uw-kb-empty">
-                  <Typography.Text type="secondary">
-                    {KB_COPY.emptySearch}
-                  </Typography.Text>
-                </div>
+                <EmptyState icon={<EmptyStateArt />} title={KB_COPY.emptySearch} />
               ) : (
                 <CardGrid minItemWidth={280}>
                   {visible.map((kb) => (
@@ -195,7 +187,7 @@ export default function KnowledgeListPage() {
                   ))}
                 </CardGrid>
               )}
-            </>
+            </div>
           )}
         </QueryState>
       </div>

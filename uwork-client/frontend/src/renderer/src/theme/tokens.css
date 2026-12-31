@@ -83,7 +83,6 @@
   --uw-market-filter-chip-size: 13px;
   --uw-market-detail-title-size: 20px;
   --uw-market-ring-width: 2px;
-  --uw-market-zone-padding: 32px;
   --uw-market-skeleton-height: 168px;
   /* 动作/选中/链接/面级悬停族只做别名接入：随亮暗与壁纸主题覆盖块联动，
      市场面不另立动作色，壁纸主题切换零额外声明 */

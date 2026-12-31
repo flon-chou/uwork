@@ -22,6 +22,8 @@ import {
 } from "../queries/capabilities";
 import { useOrgMe } from "../queries/identity";
 import { CardTitleButton } from "../components/ui/CardTitleButton";
+import { EmptyState } from "../components/ui/EmptyState";
+import { EmptyStateArt } from "../components/ui/EmptyStateArt";
 import {
   CAPABILITY_KINDS,
   CapabilityKindTabs,
@@ -289,7 +291,7 @@ function CapabilitiesView() {
     navigate(`/settings/capabilities?import=1&kind=${kind}`);
   };
   return (
-    <div className="uw-page uw-market-page">
+    <div className="uw-page uw-page-fill uw-market-page">
       <div className="uw-page-inner">
         <div className="uw-market-head uw-drag">
           <CapabilityKindTabs
@@ -389,77 +391,83 @@ function CapabilitiesView() {
           </div>
         )}
 
-        {market.isPending ? (
-          <div className="uw-market-sections" role="status" aria-label="扩展能力加载中">
-            {Array.from({ length: 4 }, (_, index) => (
-              <div key={index} className="uw-market-skeleton" />
-            ))}
-          </div>
-        ) : market.isError ? (
-          <div className="uw-market-alert" role="alert">
-            <div className="uw-market-alert-text">
-              <span className="uw-market-alert-title">扩展能力读取失败</span>
-              <span className="uw-market-alert-desc">请检查网络连接后重试。</span>
+        <div className="uw-page-content">
+          {market.isPending ? (
+            <div className="uw-market-sections" role="status" aria-label="扩展能力加载中">
+              {Array.from({ length: 4 }, (_, index) => (
+                <div key={index} className="uw-market-skeleton" />
+              ))}
             </div>
-            <Button size="small" onClick={() => void market.refetch()}>重试</Button>
-          </div>
-        ) : filtered.length === 0 ? (
-          <div className="uw-market-zone">
-            <span>{keywordActive ? "没有匹配的能力" : "扩展能力暂无可用能力"}</span>
-            {keywordActive && (
-              <button type="button" className="uw-market-zone-action" onClick={() => setSearch("")}>
-                清除搜索
-              </button>
-            )}
-          </div>
-        ) : (
-          <div className="uw-market-sections">
-            {sections.map((section) => {
-              const isExpanded = expanded.includes(section.key);
-              const visible = isExpanded ? section.items : section.items.slice(0, SECTION_LIMIT);
-              return (
-                <section key={section.key} className="uw-market-section" aria-label={section.label}>
-                  {/* 只有一个分区且为未分类时不加分区标题：直接平铺条目，避免多余层级 */}
-                  {(sections.length > 1 || section.key !== "uncategorized") && (
-                    <h2 className="uw-market-section-title">{section.label}</h2>
-                  )}
-                  <div className="uw-market-rows">
-                    {visible.map((item) => (
-                      <CapabilityRow
-                        key={item.capability_id}
-                        testId="market-card"
-                        icon={
-                          <CapabilityAssetIcon
-                            className="uw-market-card-icon"
-                            iconKey={capabilityIconKey(item)}
-                            kind={item.kind}
-                            sourceType={item.source_type ?? null}
-                          />
-                        }
-                        title={(
-                          <CardTitleButton onClick={() => openDetail(item)}>
-                            {item.display_name}
-                          </CardTitleButton>
-                        )}
-                        description={item.summary ?? "无摘要"}
-                        actions={actionsFor(item)}
-                      />
-                    ))}
-                  </div>
-                  {section.items.length > SECTION_LIMIT && (
-                    <button
-                      type="button"
-                      className="uw-market-more"
-                      onClick={() => toggleExpanded(section.key)}
-                    >
-                      {isExpanded ? "收起" : "查看更多"}
-                    </button>
-                  )}
-                </section>
-              );
-            })}
-          </div>
-        )}
+          ) : market.isError ? (
+            <div className="uw-market-alert" role="alert">
+              <div className="uw-market-alert-text">
+                <span className="uw-market-alert-title">扩展能力读取失败</span>
+                <span className="uw-market-alert-desc">请检查网络连接后重试。</span>
+              </div>
+              <Button size="small" onClick={() => void market.refetch()}>重试</Button>
+            </div>
+          ) : filtered.length === 0 ? (
+            <EmptyState
+              icon={<EmptyStateArt />}
+              title={keywordActive ? "没有匹配的能力" : "暂无可用能力"}
+              description={keywordActive
+                ? undefined
+                : category !== null ? "当前分类下暂无能力" : "能力上架后会显示在这里"}
+              action={keywordActive ? (
+                <Button type="link" size="small" onClick={() => setSearch("")}>
+                  清除搜索
+                </Button>
+              ) : undefined}
+            />
+          ) : (
+            <div className="uw-market-sections">
+              {sections.map((section) => {
+                const isExpanded = expanded.includes(section.key);
+                const visible = isExpanded ? section.items : section.items.slice(0, SECTION_LIMIT);
+                return (
+                  <section key={section.key} className="uw-market-section" aria-label={section.label}>
+                    {/* 只有一个分区且为未分类时不加分区标题：直接平铺条目，避免多余层级 */}
+                    {(sections.length > 1 || section.key !== "uncategorized") && (
+                      <h2 className="uw-market-section-title">{section.label}</h2>
+                    )}
+                    <div className="uw-market-rows">
+                      {visible.map((item) => (
+                        <CapabilityRow
+                          key={item.capability_id}
+                          testId="market-card"
+                          icon={
+                            <CapabilityAssetIcon
+                              className="uw-market-card-icon"
+                              iconKey={capabilityIconKey(item)}
+                              kind={item.kind}
+                              sourceType={item.source_type ?? null}
+                            />
+                          }
+                          title={(
+                            <CardTitleButton onClick={() => openDetail(item)}>
+                              {item.display_name}
+                            </CardTitleButton>
+                          )}
+                          description={item.summary ?? "无摘要"}
+                          actions={actionsFor(item)}
+                        />
+                      ))}
+                    </div>
+                    {section.items.length > SECTION_LIMIT && (
+                      <button
+                        type="button"
+                        className="uw-market-more"
+                        onClick={() => toggleExpanded(section.key)}
+                      >
+                        {isExpanded ? "收起" : "查看更多"}
+                      </button>
+                    )}
+                  </section>
+                );
+              })}
+            </div>
+          )}
+        </div>
       </div>
       <ConnectorRegisterModal
         open={registerOpen}

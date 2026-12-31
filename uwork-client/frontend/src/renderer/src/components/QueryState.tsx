@@ -2,6 +2,7 @@ import { Button, Collapse, Skeleton, Typography } from "antd";
 import type { UseQueryResult } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { queryErrorMessage } from "../copy/errors";
+import { EmptyState } from "./ui/EmptyState";
 import { SettingsEmpty } from "./settings/SettingsLayout";
 
 export interface QueryStateProps<T> {
@@ -14,11 +15,13 @@ export interface QueryStateProps<T> {
   emptyDescription?: string;
   /** 空态动作（如「去市场安装」） */
   emptyAction?: ReactNode;
+  /** 空态图标（提供时走页面级居中空态） */
+  emptyIcon?: ReactNode;
   /** 空态刷新（默认渲染「刷新」按钮） */
   onRefresh?: () => void;
 }
 
-export function QueryState<T>({ query, empty, children, emptyTitle, emptyDescription, emptyAction, onRefresh }: QueryStateProps<T>) {
+export function QueryState<T>({ query, empty, children, emptyTitle, emptyDescription, emptyAction, emptyIcon, onRefresh }: QueryStateProps<T>) {
   if (query.isPending) return (
     // 加载区暴露 aria-busy（C2）：壳层骨架切换不再静默
     <div aria-busy="true">
@@ -47,6 +50,16 @@ export function QueryState<T>({ query, empty, children, emptyTitle, emptyDescrip
         {onRefresh && <Button size="small" onClick={onRefresh}>刷新</Button>}
       </>
     );
+    if (emptyIcon !== undefined) {
+      return (
+        <EmptyState
+          icon={emptyIcon}
+          title={emptyTitle ?? "暂无内容"}
+          description={emptyDescription}
+          action={action}
+        />
+      );
+    }
     return (
       <SettingsEmpty action={action}>
         {emptyTitle

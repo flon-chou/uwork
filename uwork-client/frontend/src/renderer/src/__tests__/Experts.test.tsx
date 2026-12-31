@@ -130,6 +130,22 @@ describe("Experts 专家市场页", () => {
     await waitFor(() => expect(installCalls).toEqual(["expertbbbb333"]));
   });
 
+  it("市场为空时展示居中空态，无安装按钮", async () => {
+    vi.stubGlobal("uwork", {
+      ...uworkStub,
+      experts: {
+        ...uworkStub.experts,
+        market: vi.fn(async () => ok({ items: [] })),
+      },
+    });
+    renderPage();
+    expect(await screen.findByText("暂无专家")).toBeInTheDocument();
+    expect(screen.getByText("专家上架后会显示在这里")).toBeInTheDocument();
+    expect(document.querySelector(".uw-page-fill .uw-page-content .uw-empty-state")).not.toBeNull();
+    expect(document.querySelector(".uw-empty-state .uw-empty-art")).not.toBeNull();
+    expect(screen.queryByRole("button", { name: /安\s*装/ })).not.toBeInTheDocument();
+  });
+
   it("安装 IPC 拒绝时给出错误提示且不产生未处理拒绝", async () => {
     vi.stubGlobal("uwork", {
       ...uworkStub,

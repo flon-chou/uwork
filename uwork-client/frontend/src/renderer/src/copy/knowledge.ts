@@ -91,6 +91,7 @@ export const KB_COPY = {
   searchKb: "搜索知识库",
   searchDoc: "搜索文档",
   emptyKb: "还没有知识库",
+  emptyKbHint: "点击右上角「新建知识库」开始整理资料",
   emptySearch: "没有找到匹配的知识库",
   emptyDocs: "还没有文档",
   emptyDocsHint: "点上方「添加文档」，或把文件拖进来",
@@ -104,16 +105,21 @@ export const KB_COPY = {
   failureReason: "处理失败原因",
   docSummary: "文档摘要",
   technicalDetail: "技术详情",
-  nameLabel: "库名",
-  namePlaceholder: "例如：政务档案库",
+  nameLabel: "名称",
+  namePlaceholder: "例如：工程手册",
   nameRequired: "请输入知识库名称",
-  createOk: "创建",
+  nameTooLong: "名称不能超过 50 字",
+  spaceLabel: "关联工作空间（可选）",
+  selectSpace: "选择工作空间",
+  spaceHint: "关联后，工作空间中的 Agent 可优先找到此知识库。之后也可随时调整。",
+  createOk: "创建知识库",
   saveOk: "保存",
   cancel: "取消",
   confirmDelete: "确认删除",
   rename: "重命名",
   delete: "删除",
   createSuccess: "知识库已创建",
+  createBindPartialFail: "知识库已创建，但部分工作空间关联未成功，可在卡片菜单中重新绑定",
   saveSuccess: "已保存",
   deleteSuccess: "知识库已删除",
   docDeleteSuccess: "文档已删除",
@@ -124,7 +130,7 @@ export const KB_COPY = {
   actionFail: "操作未完成，请稍后重试",
   createUnavailable: "暂时无法创建知识库，请联系管理员完成平台配置后重试",
   addUnavailable: "暂时无法添加文档，请稍后重试",
-  createDialogTitle: "新建知识库",
+  createDialogTitle: "创建知识库",
   renameDialogTitle: "重命名知识库",
   deleteKbTitle: (name: string) => `删除知识库「${name}」？`,
   deleteKbDescription: "删除后知识库和其中的文档一并删除，无法恢复",
@@ -269,6 +275,7 @@ export function formatFileSize(bytes: number): string {
 /** 添加文档上限（实测校准后写入 client-ui §5）：单文件 20 MB、单次 20 份。 */
 export const KB_MAX_FILE_BYTES = 20 * 1024 * 1024;
 export const KB_MAX_BATCH_FILES = 20;
+export const KB_NAME_MAX_LENGTH = 50;
 export const KB_FILE_TOO_LARGE = "文件过大，请拆分后再添加";
 export const KB_TOO_MANY_FILES = `一次最多添加 ${KB_MAX_BATCH_FILES} 份文档，请分批添加`;
 /** 不支持的文件格式提示：点出文件名；旧版 .doc／.ppt 给出另存为指引。 */

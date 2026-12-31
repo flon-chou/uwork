@@ -2,7 +2,7 @@
 // App.useApp() 须能取到主题化 message/modal（而非运行期抛错）。
 
 import { App as AntdApp, Button } from "antd";
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { RootProviders } from "../main";
@@ -31,5 +31,8 @@ describe("根 Provider", () => {
     await userEvent.click(screen.getByRole("button", { name: /确\s*认/ }));
     expect((await screen.findAllByText("确认标题")).length).toBeGreaterThan(0);
     expect(screen.getByText("确认内容")).toBeInTheDocument();
+    await waitFor(() =>
+      expect(document.querySelector(".ant-modal-wrap.ant-modal-centered")).not.toBeNull(),
+    );
   });
 });

@@ -164,12 +164,15 @@ describe("知识库列表页（US-CLI-205）", () => {
     expect(screen.queryByText("政务档案库")).toBeNull();
   });
 
-  it("单库时不渲染搜索框；空态为安静文字与新建入口", async () => {
+  it("单库时不渲染搜索框；空态居中展示安静文案且不重复新建入口", async () => {
     stubBridge({ list: { kbs: [] } });
     renderKnowledge();
     expect(await screen.findByText("还没有知识库")).toBeInTheDocument();
+    expect(screen.getByText(KB_COPY.emptyKbHint)).toBeInTheDocument();
+    expect(document.querySelector(".uw-page-content .uw-empty-state")).not.toBeNull();
+    expect(document.querySelector(".uw-empty-art")).not.toBeNull();
     expect(screen.queryByPlaceholderText("搜索知识库")).toBeNull();
-    expect(screen.getAllByRole("button", { name: "新建知识库" }).length).toBeGreaterThanOrEqual(2);
+    expect(screen.getAllByRole("button", { name: "新建知识库" })).toHaveLength(1);
   });
 
   it("读取失败显式展示并给重试，不伪装成空态", async () => {
@@ -208,9 +211,10 @@ describe("知识库列表页（US-CLI-205）", () => {
 
     fireEvent.click(screen.getByText("重命名"));
     const dialog = await screen.findByRole("dialog");
-    const nameInput = within(dialog).getByLabelText("库名");
+    const nameInput = within(dialog).getByLabelText("名称");
     expect(nameInput).toHaveValue("政务档案库");
     expect(within(dialog).queryByLabelText("简介")).toBeNull();
+    expect(within(dialog).queryByText(KB_COPY.spaceLabel)).toBeNull();
     expect(within(dialog).queryByText(KB_COPY.addCostNotice)).toBeNull();
     fireEvent.change(nameInput, { target: { value: "新名称" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "保 存" }));
@@ -237,27 +241,81 @@ describe("知识库列表页（US-CLI-205）", () => {
     expect(await screen.findByText("知识库已删除")).toBeInTheDocument();
   });
 
-  it("新建弹窗只有库名（无简介输入），展示费用提示，不展示模型信息；提交只传名称", async () => {
+  it("新建弹窗含名称与可选工作空间（无简介输入），展示费用提示，不展示模型信息；提交只传名称", async () => {
     const { calls } = stubBridge({ create: async () => ok({ kb_id: "kb-new", name: "新库", description: "" }) });
     renderKnowledge();
     await screen.findByText("政务档案库");
     fireEvent.click(screen.getByRole("button", { name: "新建知识库" }));
     const dialog = await screen.findByRole("dialog");
-    expect(within(dialog).getByLabelText("库名")).toBeInTheDocument();
+    expect(within(dialog).getByText("创建知识库", { selector: ".ant-modal-title" })).toBeInTheDocument();
+    expect(within(dialog).getByLabelText("名称")).toBeInTheDocument();
+    expect(within(dialog).getByText("0/50")).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: /关联工作空间/ })).toHaveAttribute(
+      "aria-expanded",
+      "false",
+    );
+    expect(within(dialog).getByText(KB_COPY.spaceHint)).toBeInTheDocument();
     expect(within(dialog).queryByLabelText("简介")).toBeNull();
     expect(await within(dialog).findByText(KB_COPY.addCostNotice)).toBeInTheDocument();
     expect(dialog.textContent ?? "").not.toMatch(FORBIDDEN);
     expect(within(dialog).queryByRole("region")).toBeNull();
-    fireEvent.change(within(dialog).getByLabelText("库名"), { target: { value: "新库" } });
+    fireEvent.change(within(dialog).getByLabelText("名称"), { target: { value: "新库" } });
+    await waitFor(() => expect(within(dialog).getByText("2/50")).toBeInTheDocument());
     await waitFor(() =>
-      expect(within(dialog).getByRole("button", { name: "创 建" })).toBeEnabled(),
+      expect(within(dialog).getByRole("button", { name: "创建知识库" })).toBeEnabled(),
     );
-    fireEvent.click(within(dialog).getByRole("button", { name: "创 建" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "创建知识库" }));
     await waitFor(() =>
       expect(calls.create).toHaveBeenCalledWith({ name: "新库" }),
     );
     expect(await screen.findByText("知识库已创建")).toBeInTheDocument();
     expect(calls.createReadiness).toHaveBeenCalled();
+  });
+
+  it("新建弹窗可搜索并多选关联工作空间，创建后用新库标识绑定", async () => {
+    const { calls, workspace } = stubBridge({
+      create: async () => ok({ kb_id: "kb-new", name: "新库", description: "" }),
+      allSpaces: [
+        { id: "sp1", name: "政务空间", kind: "normal", status: "active", owner_type: "account", icon: "doc", color: "seal" },
+        { id: "sp2", name: "项目空间", kind: "normal", status: "active", owner_type: "account", icon: "folder", color: "blue" },
+        { id: "sp-default", name: "默认空间", kind: "default", status: "active", owner_type: "account" },
+        { id: "sp-org", name: "组织空间", kind: "normal", status: "active", owner_type: "organization" },
+      ],
+    });
+    renderKnowledge();
+    await screen.findByText("政务档案库");
+    fireEvent.click(screen.getByRole("button", { name: "新建知识库" }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.change(within(dialog).getByLabelText("名称"), { target: { value: "新库" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: /关联工作空间/ }));
+    expect(within(dialog).getByRole("button", { name: /关联工作空间/ })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+    const first = await screen.findByRole("checkbox", { name: /政务空间/ });
+    expect(first).not.toBeChecked();
+    expect(screen.getByRole("checkbox", { name: /项目空间/ })).toBeInTheDocument();
+    expect(screen.queryByRole("checkbox", { name: /默认空间/ })).toBeNull();
+    expect(screen.queryByRole("checkbox", { name: /组织空间/ })).toBeNull();
+    fireEvent.change(screen.getByRole("textbox", { name: "搜索工作空间" }), {
+      target: { value: "项目" },
+    });
+    expect(screen.queryByRole("checkbox", { name: /政务空间/ })).toBeNull();
+    fireEvent.click(screen.getByRole("checkbox", { name: /项目空间/ }));
+    fireEvent.change(screen.getByRole("textbox", { name: "搜索工作空间" }), {
+      target: { value: "" },
+    });
+    fireEvent.click(await screen.findByRole("checkbox", { name: /政务空间/ }));
+    expect(within(dialog).getByTitle("政务空间、项目空间")).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole("button", { name: "创建知识库" }));
+    await waitFor(() =>
+      expect(calls.create).toHaveBeenCalledWith({ name: "新库" }),
+    );
+    await waitFor(() =>
+      expect(workspace.bindKb).toHaveBeenCalledWith("sp2", "kb-new"),
+    );
+    expect(workspace.bindKb).toHaveBeenCalledWith("sp1", "kb-new");
+    expect(await screen.findByText("知识库已创建")).toBeInTheDocument();
   });
 
   it("建库可用性只取布尔：未就绪时提示管理员配置并禁用创建", async () => {
@@ -269,7 +327,7 @@ describe("知识库列表页（US-CLI-205）", () => {
     expect(
       await within(dialog).findByText("暂时无法创建知识库，请联系管理员完成平台配置后重试"),
     ).toBeInTheDocument();
-    expect(within(dialog).getByRole("button", { name: "创 建" })).toBeDisabled();
+    expect(within(dialog).getByRole("button", { name: "创建知识库" })).toBeDisabled();
     expect(calls.create).not.toHaveBeenCalled();
   });
 
@@ -284,21 +342,21 @@ describe("知识库列表页（US-CLI-205）", () => {
     ).toBeNull();
     expect(await within(dialog).findByText("读取失败，请稍后重试")).toBeInTheDocument();
     await waitFor(() =>
-      expect(within(dialog).getByRole("button", { name: "创 建" })).toBeEnabled(),
+      expect(within(dialog).getByRole("button", { name: "创建知识库" })).toBeEnabled(),
     );
     expect(calls.createReadiness).toHaveBeenCalled();
   });
 
-  it("空库名校验提示请输入知识库名称", async () => {
+  it("空名称校验提示请输入知识库名称", async () => {
     const { calls } = stubBridge({ list: { kbs: [] } });
     renderKnowledge();
     await screen.findByText("还没有知识库");
-    fireEvent.click(screen.getAllByRole("button", { name: "新建知识库" })[0]);
+    fireEvent.click(screen.getByRole("button", { name: "新建知识库" }));
     const dialog = await screen.findByRole("dialog");
     await waitFor(() =>
-      expect(within(dialog).getByRole("button", { name: "创 建" })).toBeEnabled(),
+      expect(within(dialog).getByRole("button", { name: "创建知识库" })).toBeEnabled(),
     );
-    fireEvent.click(within(dialog).getByRole("button", { name: "创 建" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "创建知识库" }));
     expect(await within(dialog).findByText("请输入知识库名称")).toBeInTheDocument();
     expect(calls.create).not.toHaveBeenCalled();
   });

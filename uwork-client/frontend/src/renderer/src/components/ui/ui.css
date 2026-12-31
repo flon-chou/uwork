@@ -245,6 +245,80 @@
   flex: none;
 }
 
+/* 页面级安静空态：图标＋标题（可选说明与动作），由弹性父容器纵向居中 */
+.uw-empty-state {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--uw-space-2);
+  min-height: calc(var(--uw-space-8) * 6);
+  padding: var(--uw-space-8) var(--uw-space-4);
+  text-align: center;
+}
+
+.uw-empty-state-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: var(--uw-space-2);
+  color: var(--uw-text-disabled);
+  font-size: calc(var(--uw-space-8) * 2);
+  line-height: 1;
+}
+
+.uw-empty-art {
+  display: block;
+  max-width: 100%;
+}
+
+.uw-empty-art-band {
+  fill: var(--uw-bg-subtle);
+}
+
+.uw-empty-art-dot {
+  fill: var(--uw-border-subtle);
+}
+
+.uw-empty-art-strong {
+  fill: var(--uw-border-strong);
+}
+
+.uw-empty-art-fill {
+  fill: var(--uw-bg-elevated);
+}
+
+.uw-empty-art-outline {
+  fill: var(--uw-border-default);
+}
+.uw-empty-state-icon > svg.uw-empty-art {
+  width: calc(var(--uw-space-8) * 8);
+  height: auto;
+}
+
+.uw-empty-state-title {
+  margin: 0;
+  color: var(--uw-text-primary);
+  font-size: var(--uw-text-base);
+  font-weight: 500;
+  line-height: 1.5;
+}
+
+.uw-empty-state-desc {
+  margin: 0;
+  color: var(--uw-text-tertiary);
+  font-size: var(--uw-text-xs);
+  line-height: 1.5;
+}
+
+.uw-empty-state-action {
+  display: flex;
+  align-items: center;
+  gap: var(--uw-space-2);
+  margin-top: var(--uw-space-1);
+}
+
 /* 本地数据清除恢复面（US-CLI-52；§11.18.6）：登录守卫之前的独立卡片 */
 .uw-recovery-card {
   max-width: 35rem;

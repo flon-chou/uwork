@@ -312,8 +312,27 @@ describe("扩展能力发现页", () => {
       target: { value: "不存在的名称" },
     });
     expect(await screen.findByText("没有匹配的能力")).toBeInTheDocument();
+    expect(document.querySelector(".uw-page-content .uw-empty-state")).not.toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "清除搜索" }));
     expect((await screen.findAllByText("公文著录技能")).length).toBeGreaterThan(0);
+  });
+
+  it("市场为空时展示居中空态，不提供多余动作按钮", async () => {
+    vi.stubGlobal("uwork", {
+      ...uworkStub,
+      capabilities: {
+        ...uworkStub.capabilities,
+        market: () => ok({ items: [] }),
+        marketCategories: () => ok({ categories: [] }),
+      },
+    } as unknown as Window["uwork"]);
+    renderCapabilities();
+    expect(await screen.findByText("暂无可用能力")).toBeInTheDocument();
+    expect(screen.getByText("能力上架后会显示在这里")).toBeInTheDocument();
+    expect(document.querySelector(".uw-page-fill .uw-page-content .uw-empty-state")).not.toBeNull();
+    expect(document.querySelector(".uw-empty-state .uw-empty-art")).not.toBeNull();
+    expect(screen.queryByRole("button", { name: "清除搜索" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /添\s*加插件/ })).toBeInTheDocument();
   });
 
   it("插件/连接器空分类（分类字典为空）时条目收敛未分类平铺，不单列最新上架", async () => {

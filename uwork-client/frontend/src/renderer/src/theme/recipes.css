@@ -618,34 +618,6 @@
   }
 }
 
-/* 空态：虚线 zone（含清除筛选动作） */
-.uw-market-zone {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: var(--uw-space-2);
-  padding: var(--uw-market-zone-padding) var(--uw-space-4);
-  border: 1px dashed var(--uw-market-border-default);
-  border-radius: var(--uw-market-card-radius);
-  color: var(--uw-market-text-tertiary);
-  font-size: var(--uw-market-desc-size);
-}
-
-.uw-market-zone-action {
-  padding: 0;
-  border: none;
-  background: transparent;
-  color: var(--uw-market-link);
-  font-size: var(--uw-market-desc-size);
-  font-weight: 500;
-  cursor: pointer;
-}
-
-.uw-market-zone-action:hover {
-  text-decoration: underline;
-}
-
 /* 错误态：alert 条 ＋ 重试 */
 .uw-market-alert {
   display: flex;

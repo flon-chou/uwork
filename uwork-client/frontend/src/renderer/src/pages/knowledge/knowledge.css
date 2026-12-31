@@ -1,4 +1,4 @@
-/* 知识库列表与弹窗（US-CLI-205；卡片网格 + 安静空态） */
+/* 知识库列表与弹窗（US-CLI-205；卡片网格 + 居中安静空态） */
 .uw-kb-toolbar {
   max-width: 420px;
   margin-bottom: var(--uw-space-3);
@@ -101,22 +101,176 @@
   inset-inline-end: var(--uw-space-2);
 }
 
-.uw-kb-empty {
+/* 创建／重命名知识库弹窗：外层容器底、内层白色表单卡（参考图版式） */
+.ant-modal.uw-kb-modal .ant-modal-container {
+  padding: var(--uw-space-5) var(--uw-space-6);
+  background: var(--uw-bg-container);
+}
+
+.ant-modal.uw-kb-modal .ant-modal-header {
+  margin-bottom: var(--uw-space-4);
+}
+
+.ant-modal.uw-kb-modal .ant-modal-footer {
+  margin-top: var(--uw-space-4);
+}
+
+.uw-kb-form-card {
   display: flex;
   flex-direction: column;
+  gap: var(--uw-space-4);
+  padding: var(--uw-space-5);
+  border: 1px solid var(--uw-border-subtle);
+  border-radius: var(--uw-radius-lg);
+  background: var(--uw-bg-elevated);
+}
+
+.uw-kb-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--uw-space-2);
+  min-width: 0;
+}
+
+.uw-kb-field-head {
+  display: flex;
   align-items: center;
-  gap: var(--uw-space-3);
-  padding: var(--uw-space-8);
-  border: 1px dashed var(--uw-border-subtle);
-  border-radius: 10px;
-  background: var(--uw-bg-container);
-  color: var(--uw-text-tertiary);
+  justify-content: space-between;
+  gap: var(--uw-space-2);
+}
+
+.uw-kb-field-label {
+  color: var(--uw-text-primary);
   font-size: var(--uw-text-sm);
+  font-weight: 600;
+}
+
+.uw-kb-field-count {
+  flex: none;
+  color: var(--uw-text-tertiary);
+  font-size: var(--uw-text-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.uw-kb-field-hint {
+  margin: 0;
+  color: var(--uw-text-tertiary);
+  font-size: var(--uw-text-xs);
+  line-height: 1.5;
+}
+
+.uw-kb-form-item.ant-form-item {
+  margin-bottom: 0;
+}
+
+.uw-kb-form-hints {
+  display: flex;
+  flex-direction: column;
+  gap: var(--uw-space-1);
 }
 
 .uw-kb-dialog-hint {
-  display: block;
-  margin-top: var(--uw-space-2);
+  margin: 0;
+  color: var(--uw-text-tertiary);
+  font-size: var(--uw-text-xs);
+  line-height: 1.5;
+}
+
+.uw-kb-select-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--uw-space-2);
+  width: 100%;
+  height: 36px;
+  padding: 0 var(--uw-space-3);
+  border: 1px solid var(--uw-border-default);
+  border-radius: var(--uw-radius-sm);
+  background: var(--uw-bg-elevated);
+  color: var(--uw-text-primary);
+  font: inherit;
+  font-size: var(--uw-text-sm);
+  text-align: start;
+  cursor: pointer;
+  transition: border-color var(--uw-t-fast) var(--uw-ease), box-shadow var(--uw-t-fast) var(--uw-ease);
+}
+
+.uw-kb-select-trigger:hover:not(:disabled),
+.uw-kb-select-trigger.is-open {
+  border-color: var(--uw-border-strong);
+}
+
+.uw-kb-select-trigger:focus-visible {
+  outline: none;
+  border-color: var(--uw-action-primary);
+  box-shadow: 0 0 0 2px var(--uw-action-ring);
+}
+
+.uw-kb-select-trigger:disabled {
+  color: var(--uw-text-disabled);
+  cursor: not-allowed;
+}
+
+.uw-kb-select-trigger > svg {
+  flex: none;
+  color: var(--uw-text-secondary);
+}
+
+.uw-kb-select-value {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.uw-kb-select-value.is-placeholder {
+  color: var(--uw-text-tertiary);
+}
+
+.uw-kb-space-popover .ant-popover-container {
+  width: 432px;
+  max-width: calc(100vw - 48px);
+  padding: var(--uw-space-2);
+  border-radius: var(--uw-radius-lg);
+}
+
+.uw-kb-space-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--uw-space-2);
+  min-width: 0;
+}
+
+.uw-kb-space-panel .ant-input-affix-wrapper {
+  border-color: var(--uw-border-subtle);
+  background: var(--uw-bg-container);
+}
+
+.uw-kb-space-panel .uw-kb-space-list {
+  max-height: 280px;
+  padding: 0;
+  border: 0;
+}
+
+.uw-kb-space-state {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--uw-space-2);
+  min-height: 48px;
+  padding: var(--uw-space-2);
+  color: var(--uw-text-tertiary);
+  font-size: var(--uw-text-xs);
+}
+
+.uw-kb-space-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--uw-space-2);
+  padding: var(--uw-space-2) var(--uw-space-1);
+  color: var(--uw-status-error-text);
   font-size: var(--uw-text-xs);
 }
 

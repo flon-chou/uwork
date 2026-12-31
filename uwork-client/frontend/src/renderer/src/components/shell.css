@@ -1180,6 +1180,23 @@
   max-width: 1080px;
   margin: 0;
 }
+/* 全页空态纵向居中：页容器与内容列弹性铺满，空态块吃满余高后居中 */
+.uw-page-fill {
+  display: flex;
+  flex-direction: column;
+}
+.uw-page-fill > .uw-page-inner {
+  display: flex;
+  flex: 1 0 auto;
+  flex-direction: column;
+  width: 100%;
+}
+.uw-page-content {
+  display: flex;
+  flex: 1 0 auto;
+  flex-direction: column;
+  min-height: 0;
+}
 .uw-main-nonchat .uw-page-head {
   -webkit-app-region: drag;
 }

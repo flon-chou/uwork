@@ -5,6 +5,7 @@ import { DangerButton } from "../DangerButton";
 import { DataList } from "../DataList";
 import { CardGrid } from "../CardGrid";
 import { CardTitleButton } from "../CardTitleButton";
+import { EmptyState } from "../EmptyState";
 import { PageHeader } from "../PageHeader";
 
 const items = [{ id: "1", title: "第一条" }, { id: "2", title: "第二条" }];
@@ -77,5 +78,21 @@ describe("基础组件", () => {
     expect(screen.getByRole("heading", { name: "页面" })).toBeInTheDocument();
     expect(screen.getByText("说明")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "操作" })).toBeInTheDocument();
+  });
+
+  it("EmptyState 渲染装饰图标、标题、说明与动作", () => {
+    render(
+      <EmptyState
+        icon={<span data-testid="empty-icon" />}
+        title="暂无内容"
+        description="稍后再来看看"
+        action={<button type="button">清除搜索</button>}
+      />,
+    );
+    expect(screen.getByTestId("empty-icon").closest(".uw-empty-state-icon"))
+      .toHaveAttribute("aria-hidden", "true");
+    expect(screen.getByText("暂无内容")).toBeInTheDocument();
+    expect(screen.getByText("稍后再来看看")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "清除搜索" })).toBeInTheDocument();
   });
 });

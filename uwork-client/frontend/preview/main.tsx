@@ -1178,6 +1178,9 @@ const stub = {
     bindFolder: () => ok({}),
     setPrimary: () => ok({}),
     unbind: () => ok({}),
+    listKbs: () => ok({ kbs: [] }),
+    bindKb: () => ok({}),
+    unbindKb: () => ok({}),
     memories: (scope: string) =>
       ok({
         memories: (previewMemories[scope] ?? []).map((entry) => ({
@@ -1517,7 +1520,7 @@ const stub = {
   },
   capabilities: {
     market: () =>
-      ok({
+      qaDelayed(qaState === "empty" ? { items: [] } : {
         items: [
           {
             capability_id: "skillaaaa222",
@@ -1572,7 +1575,7 @@ const stub = {
   },
   experts: {
     market: () =>
-      ok({
+      qaDelayed(qaState === "empty" ? { items: [] } : {
         items: [
           { expert_id: "expertaaaa222", name: "公文专家", definition_version: 3, summary: "政务公文口径", capability_ids: ["skillaaaa222"], authorization_statuses: [{ state: "authorized" }] },
           { expert_id: "expertaaaa333", name: "会议纪要专家", definition_version: 2, summary: "会议纪要与待办整理", capability_ids: ["skillaaaa222"], authorization_statuses: [{ state: "authorized" }] },
@@ -1586,7 +1589,7 @@ const stub = {
     versionCheck: () => ok({ changes: [] }),
   },
   kb: {
-    list: () => ok({ kbs: [
+    list: () => qaDelayed(qaState === "empty" ? { kbs: [] } : { kbs: [
       { kb_id: "kb1", name: "公文模板库", description: "整理常用公文模板与写作口径，方便随时查阅", doc_count: 2, created_at: "2026-12-20T09:00:00Z", updated_at: "2026-12-24T09:30:00Z", state: "idle" },
     ] }),
     create: () => ok({ kb_id: "kb-new", name: "新建知识库", description: "" }),

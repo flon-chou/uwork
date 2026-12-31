@@ -38,7 +38,12 @@ export function RootProviders({ children }: { children: ReactNode }) {
     applyRootFontSize(fontSize);
   }, [fontSize]);
   return (
-    <XProvider locale={{ ...antdZhCN, ...zhCN }} theme={themeForAppearance(resolved)}>
+    // 所有弹窗默认居中（声明式 Modal 与 App.useApp().modal 共用根级配置）
+    <XProvider
+      locale={{ ...antdZhCN, ...zhCN }}
+      theme={themeForAppearance(resolved)}
+      modal={{ centered: true }}
+    >
       {/* 根级 antd App 容器：设置页等未局部包裹处经 App.useApp() 取主题化 message/modal */}
       <AntdApp component={false}>
         <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>

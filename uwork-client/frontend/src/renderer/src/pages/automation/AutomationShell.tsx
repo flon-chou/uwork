@@ -46,6 +46,7 @@ export function AutomationShell({
           </div>
           <div className="uw-automation-actions">
             <Button
+              size="large"
               icon={<ReloadOutlined />}
               aria-label={AUTOMATION_COPY.refresh}
               title={AUTOMATION_COPY.refresh}

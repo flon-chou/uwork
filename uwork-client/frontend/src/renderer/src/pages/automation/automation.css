@@ -489,54 +489,50 @@
   white-space: nowrap;
 }
 
-/* —— 执行记录时间轴 —— */
+/* —— 执行记录时间轴（两级：日期标题＋记录行；行内动作走 link 钮） —— */
 
 .uw-automation-tl {
+  display: flex;
+  flex-direction: column;
+}
+
+.uw-automation-group {
+  display: flex;
+  flex-direction: column;
+}
+
+.uw-automation-group-label {
+  margin: var(--uw-space-4) 0 var(--uw-space-2);
+  color: var(--uw-text-primary);
+  font-size: var(--uw-text-md);
+  font-weight: 600;
+  line-height: 1.35;
+  font-variant-numeric: tabular-nums;
+}
+
+.uw-automation-group:first-child .uw-automation-group-label {
+  margin-top: 0;
+}
+
+.uw-automation-rows {
   position: relative;
 }
 
-.uw-automation-tl::before {
+.uw-automation-rows::before {
   content: "";
   position: absolute;
-  top: var(--uw-space-3);
-  bottom: var(--uw-space-3);
-  left: 7px;
+  top: 0;
+  bottom: 0;
+  left: 8px;
   width: 1px;
   background: var(--uw-border-divider);
 }
 
-.uw-automation-group {
-  position: relative;
-}
-
-.uw-automation-group-head {
-  display: flex;
-  align-items: center;
-  gap: var(--uw-space-3);
-  padding: var(--uw-space-2) 0 var(--uw-space-1);
-}
-
-.uw-automation-group-dot {
-  flex: none;
-  width: 9px;
-  height: 9px;
-  margin-left: 3px;
-  border-radius: 50%;
-  background: var(--uw-text-tertiary);
-  position: relative;
-  z-index: 1;
-}
-
-.uw-automation-group-label {
-  color: var(--uw-text-primary);
-  font-size: var(--uw-text-sm);
-  font-weight: 600;
-}
-
 .uw-automation-run {
+  position: relative;
   display: flex;
   gap: var(--uw-space-3);
-  padding: var(--uw-space-2) 0 var(--uw-space-2) 3px;
+  padding: var(--uw-space-2) 0 var(--uw-space-2) var(--uw-space-1);
 }
 
 .uw-automation-run-dot {
@@ -580,17 +576,50 @@
   gap: var(--uw-space-2);
 }
 
+.uw-automation-run-title {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--uw-space-2);
+  min-height: 24px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+}
+
+.uw-automation-run-title.is-clickable {
+  cursor: pointer;
+}
+
+.uw-automation-run-title.is-clickable:hover .uw-automation-run-name {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.uw-automation-run-title:focus-visible {
+  outline: 2px solid var(--uw-action-ring);
+  outline-offset: 2px;
+  border-radius: var(--uw-radius-sm);
+}
+
 .uw-automation-run-time {
-  color: var(--uw-text-primary);
+  color: var(--uw-text-secondary);
   font-size: var(--uw-text-sm);
-  font-weight: 600;
+  font-weight: 500;
   font-variant-numeric: tabular-nums;
+}
+
+.uw-automation-run-sep {
+  color: var(--uw-text-tertiary);
+  font-size: var(--uw-text-sm);
 }
 
 .uw-automation-run-name {
   color: var(--uw-text-primary);
-  font-size: var(--uw-text-sm);
-  font-weight: 600;
+  font-size: var(--uw-text-base);
+  font-weight: 500;
 }
 
 .uw-automation-tag {
@@ -638,7 +667,7 @@
 
 .uw-automation-run-desc {
   color: var(--uw-text-secondary);
-  font-size: var(--uw-text-xs);
+  font-size: var(--uw-text-sm);
   line-height: 1.55;
 }
 
@@ -646,7 +675,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-top: var(--uw-space-3);
+  margin-top: var(--uw-space-4);
   color: var(--uw-text-tertiary);
   font-size: var(--uw-text-xs);
 }

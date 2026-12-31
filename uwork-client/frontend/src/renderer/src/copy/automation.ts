@@ -85,13 +85,12 @@ export const AUTOMATION_COPY = {
   noChanges: "没有修改",
   templateEmpty: "暂时没有可用的模板",
   loadMore: "加载更多",
-  noMore: "没有更多了",
   runsEmpty: "还没有执行记录",
   allTasks: "全部任务",
   allStatuses: "全部状态",
-  groupDay: "按天分组",
-  groupWeek: "按周分组",
-  groupMonth: "按月分组",
+  groupDay: "按天",
+  groupWeek: "按周",
+  groupMonth: "按月",
   plannedAt: "计划时间",
   duration: "耗时",
   queued: "排队",
@@ -101,7 +100,6 @@ export const AUTOMATION_COPY = {
   rerun: "补跑一次",
   rerunDone: "已补跑一次",
   rerunPending: "补跑中",
-  openSession: "打开原会话",
   partialDueToCredit: "积分不足，已提前收尾",
   deletedTaskTag: "已删除任务",
   localTag: "本地",
@@ -186,11 +184,11 @@ export function localClockText(value: string): string {
   return `${pad(moment.getHours())}:${pad(moment.getMinutes())}`;
 }
 
-/** 本地时刻 HH:mm:ss。 */
-export function localSecondText(value: string): string {
+/** 本地时刻 M月D日 HH:mm（同页分组已含日期语义，用于区间描述）。 */
+export function localShortMomentText(value: string): string {
   const moment = parseTimestamp(value);
-  if (moment === null) return "--:--:--";
-  return `${pad(moment.getHours())}:${pad(moment.getMinutes())}:${pad(moment.getSeconds())}`;
+  if (moment === null) return "时间未知";
+  return `${moment.getMonth() + 1}月${moment.getDate()}日 ${pad(moment.getHours())}:${pad(moment.getMinutes())}`;
 }
 
 /** 本地日期 YYYY-MM-DD。 */
@@ -250,8 +248,17 @@ export function creditsText(value: number): string {
   return `${AUTOMATION_COPY.credits} ${Number.isInteger(value) ? value : value.toFixed(2)}`;
 }
 
-export function missedCountText(count: number): string {
-  return `合并了 ${count} 次错过`;
+/** 错过说明：单次不写区间（与行首时刻重复），多次给次数与真正跨点区间。 */
+export function missedSummaryText(
+  count: number,
+  from: string | null,
+  to: string | null,
+): string {
+  const start = from === null ? "" : localShortMomentText(from);
+  const end = to === null ? "" : localShortMomentText(to);
+  const span = start !== "" && end !== "" && start !== end ? `${start} 至 ${end}` : "";
+  if (count <= 1) return span;
+  return span === "" ? `错过 ${count} 次` : `错过 ${count} 次，${span}`;
 }
 
 export function runsTotalText(total: number): string {

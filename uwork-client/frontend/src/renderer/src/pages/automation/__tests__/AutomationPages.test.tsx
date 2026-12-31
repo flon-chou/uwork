@@ -602,7 +602,7 @@ describe("模板页签（client-ui §129）", () => {
 });
 
 describe("执行记录页签（client-ui §128）", () => {
-  it("按天分组展示状态、耗时、积分、结论，并可打开原会话", async () => {
+  it("按天分组展示状态、耗时、积分、结论，点记录标题直达原会话", async () => {
     stubBridge({ occurrences: [occurrence()] });
     renderPages("/automations/runs");
     const row = await screen.findByTestId("automation-run");
@@ -611,7 +611,8 @@ describe("执行记录页签（client-ui §128）", () => {
     expect(within(row).getByText(/耗时 1 分 20 秒/)).toBeInTheDocument();
     expect(within(row).getByText(/消耗积分 12/)).toBeInTheDocument();
     expect(within(row).getByText(/已汇总三条要点/)).toBeInTheDocument();
-    await userEvent.click(within(row).getByRole("button", { name: "打开原会话" }));
+    expect(within(row).queryByRole("button", { name: "打开原会话" })).toBeNull();
+    await userEvent.click(within(row).getByRole("button", { name: /每日公文摘要/ }));
     expect(await screen.findByTestId("chat-probe")).toHaveTextContent("/chat/sess-1/agent-1");
     expect(document.body.textContent ?? "").not.toMatch(FORBIDDEN);
   });
@@ -636,7 +637,37 @@ describe("执行记录页签（client-ui §128）", () => {
     expect(calls.occurrences.mock.calls[1][0]).toMatchObject({ limit: 50, before: "50" });
     await waitFor(() => expect(screen.getAllByTestId("automation-run")).toHaveLength(51));
     expect(screen.queryByRole("button", { name: button("加载更多") })).toBeNull();
-    expect(screen.getByText("没有更多了")).toBeInTheDocument();
+    expect(screen.queryByText("没有更多了")).toBeNull();
+  });
+
+  it("单次错过只留状态与触发方式，不重复时刻也不写区间", async () => {
+    stubBridge({
+      occurrences: [occurrence({
+        id: "occ-missed-one", status: "missed", trigger_type: "reconciliation",
+        session_id: null, started_at: null, finished_at: null, report: null,
+        missed_count: 1,
+        covered_from: "2026-12-30T04:30:00Z", covered_through: "2026-12-30T04:30:00Z",
+      })],
+    });
+    renderPages("/automations/runs");
+    const row = await screen.findByTestId("automation-run");
+    expect(within(row).getByText("错过补记")).toBeInTheDocument();
+    expect(within(row).queryByText(/至/)).toBeNull();
+    expect(within(row).queryByText(/错过 1 次/)).toBeNull();
+    expect(within(row).queryByText(/\d{2}:\d{2}:\d{2}/)).toBeNull();
+    // 未执行（无会话）的记录标题不可点，仅留待补跑动作
+    expect(within(row).queryByRole("button", { name: /每日天气与出行提醒/ })).toBeNull();
+  });
+
+  it("日期分组是标题、记录行在其下，两级各归其位", async () => {
+    stubBridge({ occurrences: [occurrence()] });
+    renderPages("/automations/runs");
+    const heading = await screen.findByRole("heading", { level: 2, name: /12月30日/ });
+    const rows = heading.parentElement?.querySelector(".uw-automation-rows");
+    expect(rows).not.toBeNull();
+    expect(rows?.querySelector("[data-testid='automation-run']")).not.toBeNull();
+    expect(heading.parentElement?.querySelector(".uw-automation-group-dot")).toBeNull();
+    expect(screen.queryByText("按天分组")).toBeNull();
   });
 
   it("已错过记录补跑一次：成功后禁用，重复点击只创建一次", async () => {
@@ -650,7 +681,7 @@ describe("执行记录页签（client-ui §128）", () => {
     renderPages("/automations/runs");
     const row = await screen.findByTestId("automation-run");
     expect(within(row).getByText("已错过")).toBeInTheDocument();
-    expect(within(row).getByText(/合并了 3 次错过/)).toBeInTheDocument();
+    expect(within(row).getByText(/错过 3 次/)).toBeInTheDocument();
     await userEvent.click(within(row).getByRole("button", { name: "补跑一次" }));
     await waitFor(() => expect(calls.rerun).toHaveBeenCalledTimes(1));
     const payload = calls.rerun.mock.calls[0][0];

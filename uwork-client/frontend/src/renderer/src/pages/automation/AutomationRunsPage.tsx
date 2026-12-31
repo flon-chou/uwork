@@ -8,9 +8,7 @@ import {
   creditsText,
   durationText,
   localClockText,
-  localMomentText,
-  localSecondText,
-  missedCountText,
+  missedSummaryText,
   occurrenceStatusLabel,
   runsTotalText,
   triggerLabel,
@@ -193,20 +191,39 @@ export default function AutomationRunsPage() {
     const summary = row.report?.summary;
     const agentId = row.session_id === null ? null : agentIdOf(sessions.data, row.session_id);
     const state = rerunState[row.id];
-    const meta: string[] = [localSecondText(row.planned_at)];
+    const meta: string[] = [];
     if (elapsed !== null) meta.push(`${AUTOMATION_COPY.duration} ${durationText(elapsed)}`);
     if (typeof credits === "number") meta.push(creditsText(credits));
     meta.push(triggerLabel(row.trigger_type));
-    const covered = row.covered_from !== null && row.covered_through !== null
-      ? `（${localMomentText(row.covered_from)} 至 ${localMomentText(row.covered_through)}）`
+    const missed = row.status === "missed"
+      ? missedSummaryText(row.missed_count, row.covered_from, row.covered_through)
       : "";
+    const target = row.session_id !== null && agentId !== null
+      ? `/chat/${row.session_id}/${agentId}`
+      : null;
+    const title = (
+      <>
+        <span className="uw-automation-run-time">{localClockText(row.planned_at)}</span>
+        <span className="uw-automation-run-sep" aria-hidden="true">·</span>
+        <span className="uw-automation-run-name">{row.task_name}</span>
+      </>
+    );
     return (
       <div className="uw-automation-run" data-testid="automation-run" key={row.id}>
         <span className={`uw-automation-run-dot ${dotClassOf(row.status)}`} aria-hidden="true" />
         <div className="uw-automation-run-body">
           <div className="uw-automation-run-head">
-            <span className="uw-automation-run-time">{localClockText(row.planned_at)}</span>
-            <span className="uw-automation-run-name">{row.task_name}</span>
+            {target === null ? (
+              <span className="uw-automation-run-title">{title}</span>
+            ) : (
+              <button
+                type="button"
+                className="uw-automation-run-title is-clickable"
+                onClick={() => navigate(target)}
+              >
+                {title}
+              </button>
+            )}
             <span className="uw-automation-tag">{AUTOMATION_COPY.localTag}</span>
             <span className={`uw-automation-tag ${tagClassOf(row.status)}`}>
               {occurrenceStatusLabel(row.status)}
@@ -214,18 +231,10 @@ export default function AutomationRunsPage() {
             {row.task_deleted && (
               <span className="uw-automation-tag">{AUTOMATION_COPY.deletedTaskTag}</span>
             )}
-            <span className="uw-automation-run-actions">
-              {row.session_id !== null && agentId !== null && (
+            {row.status === "missed" && !row.task_deleted && (
+              <span className="uw-automation-run-actions">
                 <Button
-                  size="small"
-                  type="link"
-                  onClick={() => navigate(`/chat/${row.session_id}/${agentId}`)}
-                >
-                  {AUTOMATION_COPY.openSession}
-                </Button>
-              )}
-              {row.status === "missed" && !row.task_deleted && (
-                <Button
+                  type="text"
                   size="small"
                   disabled={state === "pending" || state === "done"}
                   onClick={() => void onRerun(row)}
@@ -236,15 +245,11 @@ export default function AutomationRunsPage() {
                       ? AUTOMATION_COPY.rerunPending
                       : AUTOMATION_COPY.rerun}
                 </Button>
-              )}
-            </span>
+              </span>
+            )}
           </div>
           <div className="uw-automation-run-meta">{meta.join(" · ")}</div>
-          {row.status === "missed" && (
-            <div className="uw-automation-run-desc">
-              {row.missed_count > 1 ? missedCountText(row.missed_count) : ""}{covered}
-            </div>
-          )}
+          {missed !== "" && <div className="uw-automation-run-desc">{missed}</div>}
           {row.status === "failed" && reason !== undefined && reason !== "" && (
             <div className="uw-automation-run-desc">
               {AUTOMATION_COPY.failure}：{errorCodeMessage(reason) ?? "执行未完成，请稍后重试。"}
@@ -311,26 +316,22 @@ export default function AutomationRunsPage() {
           <div className="uw-automation-tl">
             {groups.map((group) => (
               <section key={group.key} className="uw-automation-group">
-                <div className="uw-automation-group-head">
-                  <span className="uw-automation-group-dot" aria-hidden="true" />
-                  <span className="uw-automation-group-label">{group.label}</span>
-                </div>
-                {group.items.map(renderRow)}
+                <h2 className="uw-automation-group-label">{group.label}</h2>
+                <div className="uw-automation-rows">{group.items.map(renderRow)}</div>
               </section>
             ))}
           </div>
           <div className="uw-automation-runs-foot">
             <span>{runsTotalText(total)}</span>
-            {query.hasNextPage ? (
+            {query.hasNextPage && (
               <Button
+                type="text"
                 size="small"
                 loading={query.isFetchingNextPage}
                 onClick={() => void query.fetchNextPage()}
               >
                 {AUTOMATION_COPY.loadMore}
               </Button>
-            ) : (
-              <Typography.Text type="secondary">{AUTOMATION_COPY.noMore}</Typography.Text>
             )}
           </div>
         </>

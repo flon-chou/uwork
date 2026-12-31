@@ -268,6 +268,7 @@ export default function AutomationListPage() {
                   <li key={task.id} className="uw-automation-deleted-row">
                     <span className="uw-automation-deleted-name">{task.name}</span>
                     <Button
+                      type="link"
                       size="small"
                       onClick={() => navigate(`/automations/runs?task=${encodeURIComponent(task.id)}`)}
                     >

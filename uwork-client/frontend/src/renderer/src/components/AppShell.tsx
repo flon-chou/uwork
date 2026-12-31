@@ -1,5 +1,4 @@
 import {
-  AppstoreOutlined, BookOutlined,
   SettingOutlined, TeamOutlined,
 } from "@ant-design/icons";
 import { App } from "antd";
@@ -24,7 +23,9 @@ import { SettingsNav } from "./SettingsNav";
 import { shortcutHintText } from "./settings/SettingsLayout";
 import { UsagePopover } from "./UsagePopover";
 import { IconSidebarPanelFilled, IconSidebarPanelOutline } from "./ui/SidebarPanelIcon";
+import { IconCapability } from "./ui/CapabilityIcon";
 import { IconClock } from "./ui/ClockIcon";
+import { IconKnowledge } from "./ui/KnowledgeIcon";
 import { IconNewTask } from "./ui/NewTaskIcon";
 import "./shell.css";
 
@@ -33,7 +34,7 @@ export function isMacPlatform(): boolean {
 }
 
 const ICONS: Record<RouteIcon, ReactNode> = {
-  book: <BookOutlined />, appstore: <AppstoreOutlined />, team: <TeamOutlined />,
+  knowledge: <IconKnowledge />, capability: <IconCapability />, team: <TeamOutlined />,
 };
 
 const BOTTOM_NAV_ITEMS = navigationItems("bottom");

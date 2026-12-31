@@ -8,7 +8,7 @@ export function IconNewTask({ size = 16, ...props }: NewTaskProps) {
     <svg
       width={size}
       height={size}
-      viewBox="0 0 24 24"
+      viewBox="1.9 2.2 20.2 20.2"
       fill="none"
       focusable="false"
       aria-hidden="true"

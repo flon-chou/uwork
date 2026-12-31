@@ -132,6 +132,12 @@ describe("SidebarLayout 侧栏几何契约（对齐线 20/44、统一内缩）",
 });
 
 describe("SidebarLayout 分组折叠（箭头后置、默认隐藏）", () => {
+  it("分组标题不设悬停/选中底色", () => {
+    const css = shellCss();
+    expect(css).toMatch(/\.uw-tree \.ant-conversations-group-title:hover\s*\{[^}]*background:\s*transparent/s);
+    expect(css).not.toMatch(/\.uw-group-empty \.uw-conversation-group-head:hover\s*\{/s);
+  });
+
   it("分组toggle在文字后且默认隐藏，hover/focus-within 显示", async () => {
     renderTree();
     const group = await screen.findByRole("button", { name: "最近任务" });

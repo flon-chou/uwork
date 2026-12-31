@@ -45,5 +45,11 @@ export const SPACE_GROUP_LABELS: Record<string, string> = {
   [SPACE_GROUP_IDS.workspaces]: "工作空间",
 };
 
+/** 空分组卡片内的空态提示文案（与分组展示名同表登记）。 */
+export const SPACE_GROUP_EMPTY_TEXT: Record<string, string> = {
+  [SPACE_GROUP_IDS.recentTasks]: "暂无任务",
+  [SPACE_GROUP_IDS.workspaces]: "暂无工作空间",
+};
+
 /** 无归属空间会话的回退展示名（聊天标题栏、会话详情）。 */
 export const DEFAULT_SPACE_LABEL = "任务默认工作空间";

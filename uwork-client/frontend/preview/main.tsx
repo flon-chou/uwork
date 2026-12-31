@@ -1436,6 +1436,7 @@ const stub = {
     /** 侧栏两组列表（US-CLI-16）：main 返回 {status, ...view}（by_session/spaces 在顶层）。 */
     lookupSessions: (ids: string[]) => Promise.resolve({ status: 200, body: { sessions: ids.filter((id) => id === "sess-gw").map((id) => ({ session_id: id, agent_id: "agent-1", title: "季度会议纪要" })) } }),
     listSessions: () => {
+      if (qaState === "empty") return Promise.resolve({ status: 200, by_session: [], spaces: [] });
       const bySession = [...sessions.values()]
         .filter((session) => session.id !== "sess-perm")
         .map((session) => ({

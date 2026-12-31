@@ -186,7 +186,7 @@ describe("进入会话口径（复核修复）", () => {
     renderShell();
     const tree = await screen.findByLabelText("会话与空间列表");
     expect(await within(tree).findByText(/会话列表暂不可用/)).toBeInTheDocument();
-    expect(tree).not.toHaveTextContent("暂无会话");
+    expect(tree.querySelector(".uw-group-empty")).toBeNull();
     await userEvent.click(within(tree).getByRole("button", { name: "重试" }));
     expect(await within(tree).findByText("通知口径整理")).toBeInTheDocument();
   });

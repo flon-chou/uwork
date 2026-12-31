@@ -209,8 +209,8 @@
   cursor: pointer;
 }
 .uw-tree .ant-conversations-group-title:hover {
-  /* 分组行 hover 背景覆盖整行 */
-  background: var(--uw-nav-item-bg);
+  /* 分组标题只是分区标签，不设悬停/选中底色（2026-12-31 用户裁定） */
+  background: transparent;
 }
 /* 分组标题钮占满整行热区；仅限首按钮，避免覆盖行尾「新建工作空间」钮的固定 24×24 热区 */
 .uw-tree .ant-conversations-group-label button:first-child {
@@ -289,6 +289,30 @@
 .uw-tree .uw-conversation-group-add:hover {
   background: var(--uw-nav-item-bg);
   color: var(--uw-text-primary);
+}
+/* 空分组：分组标题下方平铺一行空态提示（2026-12-31 用户裁定：不包卡片，
+   标题行与正常分组同形同高，提示与分组名同落图标线） */
+.uw-tree .ant-conversations-group-title:has(.uw-group-empty) {
+  height: auto;
+  min-height: 0;
+  padding: 0;
+  cursor: default;
+  background: transparent;
+}
+.uw-group-empty {
+  width: 100%;
+}
+.uw-tree .uw-group-empty .uw-conversation-group-head {
+  padding: 0 var(--uw-sidebar-row-inline);
+}
+.uw-tree .uw-group-empty .uw-conversation-group-head > button:first-child {
+  color: var(--uw-text-secondary);
+}
+.uw-group-empty-note {
+  padding: 0 var(--uw-sidebar-row-inline);
+  font-size: var(--uw-text-sm);
+  line-height: 1.5;
+  color: var(--uw-text-quaternary);
 }
 .uw-row-icon-slot {
   /* 图标盒宽度＝文字线－图标线－图标文字间距（8px），保证文字落在 44px 线 */
@@ -443,8 +467,8 @@
 .uw-session-group {
   padding-inline-start: 0;
 }
-/* 空「工作空间」分组的隐藏锚点：官方分组由条目派生，锚点不可见且不参与布局 */
-.uw-tree .ant-conversations-item.uw-workspace-group-anchor {
+/* 空分组的隐藏锚点（保住官方分组标题渲染）：不参与布局 */
+.uw-tree .ant-conversations-item.uw-group-anchor {
   display: none;
 }
 /* 「更多/收起」行：长列表默认收起时的展开入口；文字按钮，行高随任务行 */
@@ -474,11 +498,6 @@
 }
 .uw-tree .uw-tree-more-row .ant-conversations-label {
   color: var(--uw-text-tertiary);
-}
-.uw-tree-empty {
-  padding: var(--uw-space-3) var(--uw-sidebar-row-inline);
-  color: var(--uw-text-secondary);
-  font-size: var(--uw-text-xs);
 }
 
 /* 行尾槽位（24×24，距行右缘 row-inline）：状态槽与「···」菜单钮共用同一位置、互斥显示——

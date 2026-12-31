@@ -8,7 +8,7 @@ import { detailOf, type SidebarSessionView, type SidebarSpaceView } from "../api
 import { onShortcut, registerCommandAvailability } from "../shortcuts";
 import { deleteBlockLabel, deleteBlockedMessage } from "../copy/errors";
 import { KB_COPY } from "../copy/knowledge";
-import { SPACE_GROUP_IDS, SPACE_GROUP_LABELS, sessionStatusLabel } from "../copy/labels";
+import { SPACE_GROUP_EMPTY_TEXT, SPACE_GROUP_IDS, SPACE_GROUP_LABELS, sessionStatusLabel } from "../copy/labels";
 import { CreateWorkspaceModal } from "./CreateWorkspaceModal";
 import { FolderPanel } from "../pages/settings/FolderPanel";
 import { KbBindingPanel } from "../pages/settings/KbBindingPanel";
@@ -34,15 +34,26 @@ const DEFAULT_VISIBLE_ROWS = 5;
 const EXPAND_STEP_ROWS = 5;
 /** Conversations 的“无选中项”：空串不会匹配任何条目 key，同时保持 activeKey 受控 */
 const NO_ACTIVE_KEY = "";
-/** 官方分组只从 items 派生：无自定义空间时挂隐藏锚点，保住「工作空间」分组标题与「+」新建入口 */
-const WORKSPACE_GROUP_ANCHOR: ConversationItems[number] = {
-  key: "__workspace_group_anchor__",
-  group: SPACE_GROUP_IDS.workspaces,
-  className: "uw-workspace-group-anchor",
-  disabled: true,
-  "aria-hidden": true,
-  label: null,
-};
+/** 官方分组只从 items 派生：空分组挂隐藏锚点，保住分组标题（空态提示/新建入口）渲染 */
+function groupAnchor(group: string): ConversationItems[number] {
+  return {
+    key: `__${group}_group_anchor__`,
+    group,
+    className: "uw-group-anchor",
+    disabled: true,
+    "aria-hidden": true,
+    label: null,
+  };
+}
+
+function emptyGroupText(name: string, view: SidebarView): string | null {
+  const isEmpty = name === SPACE_GROUP_IDS.workspaces
+    ? view.spaces.length === 0
+    : name === SPACE_GROUP_IDS.recentTasks
+      ? view.by_session.length === 0
+      : false;
+  return isEmpty ? SPACE_GROUP_EMPTY_TEXT[name] ?? null : null;
+}
 
 export function invalidateSidebar(queryClient: ReturnType<typeof useQueryClient>): void {
   void queryClient.invalidateQueries({ predicate: (query) => query.queryKey[0] === "account" && query.queryKey[2] === "sidebar" });
@@ -454,23 +465,27 @@ export function SessionTree({ collapsed }: { collapsed: boolean }) {
       }));
     }
   } else {
-    items.push(WORKSPACE_GROUP_ANCHOR);
+    items.push(groupAnchor(SPACE_GROUP_IDS.workspaces));
   }
   // 「最近任务」默认只露出前几行：超出的经「更多/收起」按需展开
   const visibleRecentSessions = view.by_session.slice(0, visibleRecentCount);
-  items.push(...visibleRecentSessions.map((session) => sessionItem(session, SPACE_GROUP_IDS.recentTasks)));
-  if (view.by_session.length > DEFAULT_VISIBLE_ROWS) {
-    items.push(moreRow({
-      key: "more:recent",
-      group: SPACE_GROUP_IDS.recentTasks,
-      withIconSlot: false,
-      canExpand: visibleRecentCount < view.by_session.length,
-      expanded: visibleRecentCount > DEFAULT_VISIBLE_ROWS,
-      expandLabel: "展开更多最近任务",
-      collapseLabel: "收起最近任务",
-      onExpand: () => setVisibleRecentCount((current) => Math.min(current + EXPAND_STEP_ROWS, view.by_session.length)),
-      onCollapse: () => setVisibleRecentCount(DEFAULT_VISIBLE_ROWS),
-    }));
+  if (view.by_session.length === 0) {
+    items.push(groupAnchor(SPACE_GROUP_IDS.recentTasks));
+  } else {
+    items.push(...visibleRecentSessions.map((session) => sessionItem(session, SPACE_GROUP_IDS.recentTasks)));
+    if (view.by_session.length > DEFAULT_VISIBLE_ROWS) {
+      items.push(moreRow({
+        key: "more:recent",
+        group: SPACE_GROUP_IDS.recentTasks,
+        withIconSlot: false,
+        canExpand: visibleRecentCount < view.by_session.length,
+        expanded: visibleRecentCount > DEFAULT_VISIBLE_ROWS,
+        expandLabel: "展开更多最近任务",
+        collapseLabel: "收起最近任务",
+        onExpand: () => setVisibleRecentCount((current) => Math.min(current + EXPAND_STEP_ROWS, view.by_session.length)),
+        onCollapse: () => setVisibleRecentCount(DEFAULT_VISIBLE_ROWS),
+      }));
+    }
   }
 
   const menu = (conversation: { key: string }) => {
@@ -528,6 +543,61 @@ export function SessionTree({ collapsed }: { collapsed: boolean }) {
     };
   };
 
+  const toggleGroup = (name: string) => {
+    setExpandedKeys((current) => current.includes(name)
+      ? current.filter((key) => key !== name)
+      : [...current, name]);
+  };
+
+  // toggleSelf：空分组内自行切换展开并阻止冒泡（避免点击提示文案也触发折叠）；正常分组沿用官方标题冒泡
+  const groupHead = (name: string, toggleSelf: boolean) => {
+    const expanded = expandedKeys.includes(name);
+    return (
+      <div className="uw-conversation-group-head">
+        {/* 折叠箭头置于分组文字之后，默认隐藏、hover/focus-within 显示（S2）；aria-expanded 与键盘切换保留 */}
+        <button
+          type="button"
+          aria-expanded={expanded}
+          onClick={toggleSelf
+            ? (event) => {
+              event.stopPropagation();
+              toggleGroup(name);
+            }
+            : undefined}
+        >
+          <span>{SPACE_GROUP_LABELS[name] ?? name}</span>
+          {expanded
+            ? <IconChevronDown className="uw-group-toggle" />
+            : <IconChevronRight className="uw-group-toggle" />}
+        </button>
+        {name === SPACE_GROUP_IDS.workspaces && (
+          <button
+            type="button"
+            className="uw-conversation-group-add"
+            aria-label="新建工作空间"
+            onClick={(event) => {
+              event.stopPropagation();
+              setCreateOpen(true);
+            }}
+          >
+            <PlusOutlined aria-hidden />
+          </button>
+        )}
+      </div>
+    );
+  };
+
+  const groupLabel = (name: string) => {
+    const emptyText = emptyGroupText(name, view);
+    if (emptyText === null) return groupHead(name, false);
+    return (
+      <div className="uw-group-empty" onClick={(event) => event.stopPropagation()}>
+        {groupHead(name, true)}
+        {expandedKeys.includes(name) && <div className="uw-group-empty-note">{emptyText}</div>}
+      </div>
+    );
+  };
+
   return (
     <div className="uw-tree" aria-label="会话与空间列表" aria-busy={isPending || undefined}>
       <Conversations
@@ -540,30 +610,7 @@ export function SessionTree({ collapsed }: { collapsed: boolean }) {
           collapsible: true,
           expandedKeys,
           onExpand: setExpandedKeys,
-          label: (name) => (
-            <div className="uw-conversation-group-head">
-              {/* 折叠箭头置于分组文字之后，默认隐藏、hover/focus-within 显示（S2）；aria-expanded 与键盘切换保留 */}
-              <button type="button" aria-expanded={expandedKeys.includes(name)}>
-                <span>{SPACE_GROUP_LABELS[name] ?? name}</span>
-                {expandedKeys.includes(name)
-                  ? <IconChevronDown className="uw-group-toggle" />
-                  : <IconChevronRight className="uw-group-toggle" />}
-              </button>
-              {name === SPACE_GROUP_IDS.workspaces && (
-                <button
-                  type="button"
-                  className="uw-conversation-group-add"
-                  aria-label="新建工作空间"
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    setCreateOpen(true);
-                  }}
-                >
-                  <PlusOutlined aria-hidden />
-                </button>
-              )}
-            </div>
-          ),
+          label: groupLabel,
         }}
         menu={menu}
         styles={{ item: { height: 28, minHeight: 28, paddingInlineStart: "var(--uw-sidebar-row-inline)", paddingInlineEnd: "var(--uw-sidebar-row-inline)" } }}
@@ -696,9 +743,6 @@ export function SessionTree({ collapsed }: { collapsed: boolean }) {
           invalidateSpaces();
         }}
       />
-      {view.spaces.length === 0 && view.by_session.length === 0 && (
-        <div className="uw-tree-empty">暂无会话，点「新建任务」开始</div>
-      )}
     </div>
   );
 }

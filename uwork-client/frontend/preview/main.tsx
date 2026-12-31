@@ -891,6 +891,12 @@ const previewMemories: Record<string, PreviewMemoryEntry[]> = {
 };
 const orderPolls = new Map<string, number>();
 
+// 定时任务执行记录走查：执行会话（occurrences 种子以 sess-preview 回指，供「标题直达原会话」核对）
+seedSession("sess-preview", "每日 AI 新闻推送", "idle", [
+  userMessage("pv1", "请汇总过去 24 小时内人工智能行业的重要新闻，整理成 5 条要点。"),
+  assistantMessage("pv2", [textBlock("pv2-text", "已汇总 5 条要点：模型发布、开源进展、算力供给、政策动向与行业应用。")]),
+]);
+
 function createPreviewOrder(body: CreateOrderInput) {
   const plan = publicPlans.find((item) => item.plan_id === body.plan_id);
   if (plan === undefined) {

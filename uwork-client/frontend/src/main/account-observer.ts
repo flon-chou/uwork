@@ -173,7 +173,7 @@ async function checkBalance(accountId: string, now: Date): Promise<void> {
       type: "billing",
       key: `billing:balance-zero:${localDateKey(now)}`,
       title: "积分余额已用尽",
-      body: "当前账号可用积分已归零，可在设置中查看套餐与积分。",
+      body: "当前账号可用积分已归零，可在设置中查看套餐明细。",
     });
   }
   const lots = Array.isArray(result.body.lots) ? result.body.lots : [];
